@@ -1,25 +1,34 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'game/anime_moba_game.dart';
 
-void main() => runApp(const MyApp());
+void main() {
+  WidgetsFlutterBinding.ensureInitialized();
+  SystemChrome.setPreferredOrientations([DeviceOrientation.landscapeLeft]);
+  SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersive);
+  runApp(const AnimeMobaApp());
+}
 
-class MyApp extends StatelessWidget {
-  const MyApp({Key? key}) : super(key: key);
+class AnimeMobaApp extends StatelessWidget {
+  const AnimeMobaApp({Key? key}) : super(key: key);
 
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Anime MOBA',
-      theme: ThemeData(primarySwatch: Colors.red, brightness: Brightness.dark),
-      home: Scaffold(
-        appBar: AppBar(title: const Text('Anime MOBA')),
-        body: const Center(
-          child: Text(
-            '🔥 Привет, SharikDan! Игра успешно собрана!', 
-            style: TextStyle(fontSize: 24, color: Colors.white),
-            textAlign: TextAlign.center,
-          ),
-        ),
-      ),
+      debugShowCheckedModeBanner: false,
+      theme: ThemeData.dark(),
+      home: const GamePage(),
+    );
+  }
+}
+
+class GamePage extends StatelessWidget {
+  const GamePage({Key? key}) : super(key: key);
+
+  @override
+  Widget build(BuildContext context) {
+    return const Scaffold(
+      body: AnimeMobaGameWidget(),
     );
   }
 }
