@@ -1,16 +1,14 @@
 import 'dart:ui';
 import 'package:flame/components.dart';
 import 'package:flutter/material.dart';
-import 'hero.dart';
 import 'enemy.dart';
 import 'anime_moba_game.dart';
 
-class Joystick extends PositionComponent {
+class Joystick extends PositionComponent with DragCallbacks {
   final Vector2 _knobPos = Vector2.zero();
   final Vector2 _center = Vector2(100, 100);
   final double _radius = 60;
   bool _active = false;
-  int _pointerId = -1;
 
   Joystick() : super(position: Vector2(100, 100), size: Vector2.all(150), anchor: Anchor.center) {
     _knobPos.setFrom(_center);
@@ -26,7 +24,6 @@ class Joystick extends PositionComponent {
   @override
   void onDragStart(DragStartInfo info) {
     _active = true;
-    _pointerId = info.pointerId;
     _knobPos.setFrom(info.eventPosition.widget - position);
   }
 
@@ -50,11 +47,12 @@ class Joystick extends PositionComponent {
 
   @override
   void render(Canvas canvas) {
+    final centerOffset = _center.toOffset();
     final basePaint = Paint()
       ..color = const Color(0x33FFFFFF)
       ..style = PaintingStyle.stroke
       ..strokeWidth = 3;
-    canvas.drawCircle(_center.toOffset(), _radius, basePaint);
+    canvas.drawCircle(centerOffset, _radius, basePaint);
 
     final knobPaint = Paint()
       ..shader = RadialGradient(
@@ -71,29 +69,31 @@ class AttackButton extends PositionComponent with TapCallbacks {
   void onTapDown(TapDownEvent event) {
     final game = parent as AnimeMobaGame;
     final enemies = game.children.whereType<Enemy>().toList();
-    game.hero.attack(enemies);
+    game.player.attack(enemies);
   }
 
   @override
   void render(Canvas canvas) {
+    final centerOffset = Offset(size.x / 2, size.y / 2);
     final paint = Paint()
       ..shader = RadialGradient(
         colors: [const Color(0xFFFF3300), const Color(0xFF660000)],
-      ).createShader(Rect.fromCircle(center: size / 2, radius: 50));
-    canvas.drawCircle(size / 2, 50, paint);
+      ).createShader(Rect.fromCircle(center: centerOffset, radius: 50));
+    canvas.drawCircle(centerOffset, 50, paint);
 
     final glow = Paint()
       ..color = const Color(0x66FF3300)
       ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 15);
-    canvas.drawCircle(size / 2, 55, glow);
+    canvas.drawCircle(centerOffset, 55, glow);
 
     final textPainter = TextPainter(
-      text: TextSpan(
+      text: const TextSpan(
         text: 'ATK',
         style: TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.bold),
       ),
+      textDirection: TextDirection.ltr,
     );
     textPainter.layout();
-    canvas.drawText(textPainter, Offset(size.x / 2 - textPainter.width / 2, size.y / 2 - textPainter.height / 2));
+    textPainter.paint(canvas, Offset(size.x / 2 - textPainter.width / 2, size.y / 2 - textPainter.height / 2));
   }
 }
