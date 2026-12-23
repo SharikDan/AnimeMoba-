@@ -1,5 +1,5 @@
 name: anime_moba
-description: Anime MOBA for Windows 7 + Android 5.0
+description: Anime MOBA
 publish_to: 'none'
 version: 1.0.0+1
 environment:
@@ -9,8 +9,5 @@ dependencies:
   flutter:
     sdk: flutter
   ffi: ^2.0.1
-dev_dependencies:
-  flutter_test:
-    sdk: flutter
 flutter:
   uses-material-design: true
