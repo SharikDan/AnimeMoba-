@@ -1,4 +1,3 @@
-import 'dart:ui';
 import 'package:flame/components.dart';
 import 'package:flutter/material.dart';
 import 'anime_moba_game.dart';
@@ -12,8 +11,6 @@ class HUD extends PositionComponent {
 
   @override
   Future<void> onLoad() async {
-    final game = parent as AnimeMobaGame;
-    
     _killsText = TextComponent(
       text: 'KILLS: 0',
       textRenderer: TextPaint(
@@ -52,7 +49,7 @@ class HUD extends PositionComponent {
   void update(double dt) {
     super.update(dt);
     final game = parent as AnimeMobaGame;
-    final hp = game.hero.hp.toInt();
+    final hp = game.player.hp.toInt();
     _hpText.text = 'HP: $hp';
     if (hp < 30) {
       _hpText.textRenderer = TextPaint(
