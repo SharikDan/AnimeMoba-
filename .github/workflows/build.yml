@@ -19,7 +19,6 @@ jobs:
       - name: Initialize Flutter platform folders
         run: |
           cd client_flutter
-          # Эта команда создаст все недостающие системные файлы для Windows и Android!
           flutter create . --platforms=android,windows
           
       - name: Install deps
@@ -61,14 +60,18 @@ jobs:
         with:
           ndk-version: r25b
           
-      - name: Initialize Flutter platform folders
+      - name: Initialize and FIX Android config
         run: |
           cd client_flutter
-          # Создаем правильную структуру Android
+          # 1. Создаем недостающие файлы
           flutter create . --platforms=android,windows
-          # Принудительно ставим Android 5.0 (API 21)
+          
+          # 2. Устанавливаем Android 5.0 (API 21)
           sed -i 's/minSdkVersion flutter.minSdkVersion/minSdkVersion 21/g' android/app/build.gradle
           sed -i 's/minSdkVersion [0-9]\+/minSdkVersion 21/g' android/app/build.gradle
+          
+          # 3. ХИРУРГИЧЕСКИ УДАЛЯЕМ конфликтный блок ndk { abiFilters ... }
+          sed -i '/ndk {/,/}/d' android/app/build.gradle
           
       - name: Install deps
         run: cd client_flutter && flutter pub get
