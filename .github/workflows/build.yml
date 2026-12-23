@@ -1,0 +1,56 @@
+name: Build Anime MOBA (Win 7 + Android 5.0)
+on:
+  push:
+    branches: [ "main" ]
+jobs:
+  build-windows:
+    runs-on: windows-2019
+    steps:
+      - uses: actions/checkout@v3
+      - name: Setup Flutter 3.7.12
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.7.12'
+          channel: 'stable'
+      - name: Install deps
+        run: cd client_flutter && flutter pub get
+      - name: Build Windows
+        run: |
+          cd core_cpp
+          cmake -B build_win -G "Visual Studio 16 2019" -A x64 -DCMAKE_SYSTEM_VERSION=6.1
+          cmake --build build_win --config Release
+          cd ../client_flutter
+          flutter build windows --release
+      - name: Upload Windows
+        uses: actions/upload-artifact@v3
+        with:
+          name: AnimeMoba-Win7
+          path: client_flutter/build/windows/runner/Release/
+
+  build-android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v3
+      - name: Setup Java 11
+        uses: actions/setup-java@v3
+        with:
+          distribution: 'zulu'
+          java-version: '11'
+      - name: Setup Flutter 3.7.12
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.7.12'
+          channel: 'stable'
+      - name: Setup NDK
+        uses: nttld/setup-ndk@v1
+        with:
+          ndk-version: r25b
+      - name: Install deps
+        run: cd client_flutter && flutter pub get
+      - name: Build Android
+        run: cd client_flutter && flutter build apk --release --split-per-abi
+      - name: Upload Android
+        uses: actions/upload-artifact@v3
+        with:
+          name: AnimeMoba-Android5
+          path: client_flutter/build/app/outputs/flutter-apk/*.apk

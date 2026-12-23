@@ -1,0 +1,8 @@
+**/build/
+**/.dart_tool/
+**/.packages
+**/build_*/
+**/*.dll
+**/*.so
+.vscode/
+.idea/
