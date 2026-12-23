@@ -1,15 +1,15 @@
+import 'dart:ui';
 import 'package:flame/components.dart';
 import 'package:flame/game.dart';
 import 'package:flutter/material.dart';
 import 'player.dart';
 import 'enemy.dart';
-import 'joystick.dart';
 import 'hud.dart';
 import 'arena.dart';
 
 class AnimeMobaGame extends FlameGame with HasDraggables, HasTappables, HasCollisionDetection {
   late Player player;
-  late Joystick joystick;
+  late JoystickComponent joystick;
   late HUD hud;
   int kills = 0;
   double enemySpawnTimer = 0;
@@ -20,11 +20,42 @@ class AnimeMobaGame extends FlameGame with HasDraggables, HasTappables, HasColli
   @override
   Future<void> onLoad() async {
     add(Arena(size: size));
+    
     player = Player(position: size / 2);
     add(player);
-    joystick = Joystick();
+    
+    // ВСТРОЕННЫЙ ДЖОЙСТИК FLAME (100% работает в 1.6.0)
+    joystick = JoystickComponent(
+      knob: CircleComponent(
+        radius: 25,
+        paint: Paint()..color = const Color(0xFFFF0066),
+      ),
+      background: CircleComponent(
+        radius: 60,
+        paint: Paint()..color = const Color(0x33FFFFFF),
+      ),
+      margin: const EdgeInsets.only(left: 50, bottom: 50),
+    );
     add(joystick);
-    add(AttackButton()); // Добавляем кнопку атаки
+
+    // ВСТРОЕННАЯ КНОПКА АТАКИ FLAME
+    final attackButton = HudButtonComponent(
+      button: CircleComponent(
+        radius: 45,
+        paint: Paint()..color = const Color(0xFFFF3300),
+      ),
+      buttonDown: CircleComponent(
+        radius: 45,
+        paint: Paint()..color = const Color(0xFF990000),
+      ),
+      margin: const EdgeInsets.only(right: 50, bottom: 50),
+      onPressed: () {
+        final enemies = children.whereType<Enemy>().toList();
+        player.attack(enemies);
+      },
+    );
+    add(attackButton);
+    
     hud = HUD();
     add(hud);
   }
@@ -33,7 +64,9 @@ class AnimeMobaGame extends FlameGame with HasDraggables, HasTappables, HasColli
   void update(double dt) {
     super.update(dt);
     if (player.isAlive) {
+      // Используем встроенный delta джойстика
       player.move(joystick.delta, dt);
+      
       enemySpawnTimer += dt;
       if (enemySpawnTimer > 2.0) {
         enemySpawnTimer = 0;
