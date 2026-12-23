@@ -16,6 +16,12 @@ jobs:
           flutter-version: '3.7.12'
           channel: 'stable'
           
+      - name: Initialize Flutter platform folders
+        run: |
+          cd client_flutter
+          # Эта команда создаст все недостающие системные файлы для Windows и Android!
+          flutter create . --platforms=android,windows
+          
       - name: Install deps
         run: cd client_flutter && flutter pub get
         
@@ -54,6 +60,15 @@ jobs:
         uses: nttld/setup-ndk@v1
         with:
           ndk-version: r25b
+          
+      - name: Initialize Flutter platform folders
+        run: |
+          cd client_flutter
+          # Создаем правильную структуру Android
+          flutter create . --platforms=android,windows
+          # Принудительно ставим Android 5.0 (API 21)
+          sed -i 's/minSdkVersion flutter.minSdkVersion/minSdkVersion 21/g' android/app/build.gradle
+          sed -i 's/minSdkVersion [0-9]\+/minSdkVersion 21/g' android/app/build.gradle
           
       - name: Install deps
         run: cd client_flutter && flutter pub get
