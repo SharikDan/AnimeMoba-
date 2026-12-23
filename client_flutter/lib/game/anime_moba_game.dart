@@ -1,17 +1,14 @@
-import 'dart:ui';
 import 'package:flame/components.dart';
 import 'package:flame/game.dart';
-import 'package:flame/input.dart';
 import 'package:flutter/material.dart';
-import 'hero.dart';
+import 'player.dart';
 import 'enemy.dart';
 import 'joystick.dart';
 import 'hud.dart';
 import 'arena.dart';
 
-class AnimeMobaGame extends FlameGame
-    with HasDraggableComponents, HasCollisionDetection {
-  late Hero hero;
+class AnimeMobaGame extends FlameGame with HasDraggables, HasCollisionDetection {
+  late Player player;
   late Joystick joystick;
   late HUD hud;
   int kills = 0;
@@ -23,8 +20,8 @@ class AnimeMobaGame extends FlameGame
   @override
   Future<void> onLoad() async {
     add(Arena(size: size));
-    hero = Hero(position: size / 2);
-    add(hero);
+    player = Player(position: size / 2);
+    add(player);
     joystick = Joystick();
     add(joystick);
     hud = HUD();
@@ -34,10 +31,8 @@ class AnimeMobaGame extends FlameGame
   @override
   void update(double dt) {
     super.update(dt);
-    
-    if (hero.isAlive) {
-      hero.move(joystick.delta, dt);
-      
+    if (player.isAlive) {
+      player.move(joystick.delta, dt);
       enemySpawnTimer += dt;
       if (enemySpawnTimer > 2.0) {
         enemySpawnTimer = 0;
@@ -49,7 +44,7 @@ class AnimeMobaGame extends FlameGame
   void spawnEnemy() {
     final randomX = (size.x * (0.1 + 0.8 * _random())).clamp(50.0, size.x - 50);
     final randomY = (size.y * (0.1 + 0.8 * _random())).clamp(50.0, size.y - 50);
-    add(Enemy(position: Vector2(randomX, randomY), hero: hero));
+    add(Enemy(position: Vector2(randomX, randomY), playerRef: player));
   }
 
   double _random() {
