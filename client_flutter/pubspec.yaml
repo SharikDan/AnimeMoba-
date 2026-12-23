@@ -1,5 +1,5 @@
 name: anime_moba
-description: Anime MOBA
+description: Anime MOBA Game
 publish_to: 'none'
 version: 1.0.0+1
 environment:
@@ -8,6 +8,6 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
-  ffi: ^2.0.1
+  flame: ^1.6.0
 flutter:
   uses-material-design: true
