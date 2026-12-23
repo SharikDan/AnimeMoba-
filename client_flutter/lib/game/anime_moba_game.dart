@@ -1,7 +1,7 @@
 import 'dart:ui';
 import 'package:flame/components.dart';
 import 'package:flame/game.dart';
-import 'package:flutter/material.dart' as material;
+import 'package:flutter/material.dart';
 import 'player.dart';
 import 'enemy.dart';
 import 'hud.dart';
@@ -17,7 +17,7 @@ class AnimeMobaGame extends FlameGame with HasDraggables, HasCollisionDetection 
   Vector2 attackBtnPos = Vector2.zero();
 
   @override
-  Color backgroundColor() => const material.Color(0xFF0a0015);
+  Color backgroundColor() => const Color(0xFF0a0015);
 
   @override
   Future<void> onLoad() async {
@@ -26,21 +26,19 @@ class AnimeMobaGame extends FlameGame with HasDraggables, HasCollisionDetection 
     player = Player(position: size / 2);
     add(player);
     
-    // ВСТРОЕННЫЙ ДЖОЙСТИК FLAME (100% работает в 1.6.0)
     joystick = JoystickComponent(
       knob: CircleComponent(
         radius: 25,
-        paint: Paint()..color = const material.Color(0xFFFF0066),
+        paint: Paint()..color = const Color(0xFFFF0066),
       ),
       background: CircleComponent(
         radius: 60,
-        paint: Paint()..color = const material.Color(0x33FFFFFF),
+        paint: Paint()..color = const Color(0x33FFFFFF),
       ),
-      margin: const material.EdgeInsets.only(left: 50, bottom: 50),
+      margin: const EdgeInsets.only(left: 50, bottom: 50),
     );
     add(joystick);
 
-    // Визуальная кнопка "AUTO" (герой бьёт сам, когда враг близко)
     attackBtnPos = Vector2(size.x - 100, size.y - 100);
     add(AttackButtonVisual(position: attackBtnPos));
     
@@ -54,7 +52,6 @@ class AnimeMobaGame extends FlameGame with HasDraggables, HasCollisionDetection 
     if (player.isAlive) {
       player.move(joystick.delta, dt);
       
-      // Логика авто-атаки
       final enemies = children.whereType<Enemy>().toList();
       player.updateAutoAttack(dt, enemies);
       
@@ -91,21 +88,21 @@ class AttackButtonVisual extends PositionComponent {
     final centerOffset = Offset(size.x / 2, size.y / 2);
     final paint = Paint()
       ..shader = RadialGradient(
-        colors: [const material.Color(0xFFFF3300), const material.Color(0xFF660000)],
+        colors: [const Color(0xFFFF3300), const Color(0xFF660000)],
       ).createShader(Rect.fromCircle(center: centerOffset, radius: 50));
     canvas.drawCircle(centerOffset, 50, paint);
 
     final glow = Paint()
-      ..color = const material.Color(0x66FF3300)
+      ..color = const Color(0x66FF3300)
       ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 15);
     canvas.drawCircle(centerOffset, 55, glow);
 
     final textPainter = TextPainter(
       text: const TextSpan(
         text: 'AUTO',
-        style: material.TextStyle(color: material.Colors.white, fontSize: 20, fontWeight: material.FontWeight.bold),
+        style: const TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.bold),
       ),
-      textDirection: material.TextDirection.ltr,
+      textDirection: TextDirection.ltr,
     );
     textPainter.layout();
     textPainter.paint(canvas, Offset(size.x / 2 - textPainter.width / 2, size.y / 2 - textPainter.height / 2));
