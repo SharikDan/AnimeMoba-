@@ -19,6 +19,8 @@ jobs:
       - name: Initialize Flutter platform folders
         run: |
           cd client_flutter
+          # Удаляем старые папки, чтобы создать их с чистого листа
+          Remove-Item -Recurse -Force android, windows -ErrorAction SilentlyContinue
           flutter create . --platforms=android,windows
           
       - name: Install deps
@@ -63,15 +65,13 @@ jobs:
       - name: Initialize and FIX Android config
         run: |
           cd client_flutter
-          # 1. Создаем недостающие файлы
-          flutter create . --platforms=android,windows
-          
-          # 2. Устанавливаем Android 5.0 (API 21)
+          # 1. ПОЛНОСТЬЮ удаляем старую, возможно сломанную папку android
+          rm -rf android
+          # 2. Генерируем новую, идеально правильную структуру от Flutter
+          flutter create . --platforms=android
+          # 3. Меняем ТОЛЬКО minSdkVersion на 21 (Android 5.0)
           sed -i 's/minSdkVersion flutter.minSdkVersion/minSdkVersion 21/g' android/app/build.gradle
           sed -i 's/minSdkVersion [0-9]\+/minSdkVersion 21/g' android/app/build.gradle
-          
-          # 3. ХИРУРГИЧЕСКИ УДАЛЯЕМ конфликтный блок ndk { abiFilters ... }
-          sed -i '/ndk {/,/}/d' android/app/build.gradle
           
       - name: Install deps
         run: cd client_flutter && flutter pub get
