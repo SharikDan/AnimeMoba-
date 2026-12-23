@@ -1,21 +1,23 @@
 import 'dart:ui';
 import 'package:flame/components.dart';
 import 'package:flame/game.dart';
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' as material;
 import 'player.dart';
 import 'enemy.dart';
 import 'hud.dart';
 import 'arena.dart';
 
-class AnimeMobaGame extends FlameGame with HasDraggables, HasTappables, HasCollisionDetection {
+class AnimeMobaGame extends FlameGame with HasDraggables, HasCollisionDetection {
   late Player player;
   late JoystickComponent joystick;
   late HUD hud;
   int kills = 0;
   double enemySpawnTimer = 0;
+  
+  Vector2 attackBtnPos = Vector2.zero();
 
   @override
-  Color backgroundColor() => const Color(0xFF0a0015);
+  Color backgroundColor() => const material.Color(0xFF0a0015);
 
   @override
   Future<void> onLoad() async {
@@ -28,33 +30,19 @@ class AnimeMobaGame extends FlameGame with HasDraggables, HasTappables, HasColli
     joystick = JoystickComponent(
       knob: CircleComponent(
         radius: 25,
-        paint: Paint()..color = const Color(0xFFFF0066),
+        paint: Paint()..color = const material.Color(0xFFFF0066),
       ),
       background: CircleComponent(
         radius: 60,
-        paint: Paint()..color = const Color(0x33FFFFFF),
+        paint: Paint()..color = const material.Color(0x33FFFFFF),
       ),
-      margin: const EdgeInsets.only(left: 50, bottom: 50),
+      margin: const material.EdgeInsets.only(left: 50, bottom: 50),
     );
     add(joystick);
 
-    // ВСТРОЕННАЯ КНОПКА АТАКИ FLAME
-    final attackButton = HudButtonComponent(
-      button: CircleComponent(
-        radius: 45,
-        paint: Paint()..color = const Color(0xFFFF3300),
-      ),
-      buttonDown: CircleComponent(
-        radius: 45,
-        paint: Paint()..color = const Color(0xFF990000),
-      ),
-      margin: const EdgeInsets.only(right: 50, bottom: 50),
-      onPressed: () {
-        final enemies = children.whereType<Enemy>().toList();
-        player.attack(enemies);
-      },
-    );
-    add(attackButton);
+    // Визуальная кнопка "AUTO" (герой бьёт сам, когда враг близко)
+    attackBtnPos = Vector2(size.x - 100, size.y - 100);
+    add(AttackButtonVisual(position: attackBtnPos));
     
     hud = HUD();
     add(hud);
@@ -64,8 +52,11 @@ class AnimeMobaGame extends FlameGame with HasDraggables, HasTappables, HasColli
   void update(double dt) {
     super.update(dt);
     if (player.isAlive) {
-      // Используем встроенный delta джойстика
       player.move(joystick.delta, dt);
+      
+      // Логика авто-атаки
+      final enemies = children.whereType<Enemy>().toList();
+      player.updateAutoAttack(dt, enemies);
       
       enemySpawnTimer += dt;
       if (enemySpawnTimer > 2.0) {
@@ -88,6 +79,36 @@ class AnimeMobaGame extends FlameGame with HasDraggables, HasTappables, HasColli
   void onKill() {
     kills++;
     hud.updateKills(kills);
+  }
+}
+
+class AttackButtonVisual extends PositionComponent {
+  AttackButtonVisual({required Vector2 position}) 
+    : super(position: position, size: Vector2.all(100), anchor: Anchor.center);
+
+  @override
+  void render(Canvas canvas) {
+    final centerOffset = Offset(size.x / 2, size.y / 2);
+    final paint = Paint()
+      ..shader = RadialGradient(
+        colors: [const material.Color(0xFFFF3300), const material.Color(0xFF660000)],
+      ).createShader(Rect.fromCircle(center: centerOffset, radius: 50));
+    canvas.drawCircle(centerOffset, 50, paint);
+
+    final glow = Paint()
+      ..color = const material.Color(0x66FF3300)
+      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 15);
+    canvas.drawCircle(centerOffset, 55, glow);
+
+    final textPainter = TextPainter(
+      text: const TextSpan(
+        text: 'AUTO',
+        style: material.TextStyle(color: material.Colors.white, fontSize: 20, fontWeight: material.FontWeight.bold),
+      ),
+      textDirection: material.TextDirection.ltr,
+    );
+    textPainter.layout();
+    textPainter.paint(canvas, Offset(size.x / 2 - textPainter.width / 2, size.y / 2 - textPainter.height / 2));
   }
 }
 
