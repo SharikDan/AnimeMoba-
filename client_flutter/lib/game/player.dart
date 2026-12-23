@@ -2,7 +2,7 @@ import 'dart:math' as math;
 import 'dart:ui';
 import 'package:flame/components.dart';
 import 'package:flame/collisions.dart';
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' as material;
 import 'enemy.dart';
 
 class Player extends PositionComponent with CollisionCallbacks {
@@ -22,21 +22,26 @@ class Player extends PositionComponent with CollisionCallbacks {
       position += delta.normalized() * speed * dt;
       angle = math.atan2(delta.y, delta.x);
     }
-    if (attackCooldown > 0) attackCooldown -= dt;
   }
 
-  void attack(List<Enemy> enemies) {
-    if (!isAlive || attackCooldown > 0) return;
-    attackCooldown = 0.5;
-    isAttacking = true;
-    for (final enemy in enemies) {
-      if (enemy.isAlive && position.distanceTo(enemy.position) < 100) {
-        enemy.takeDamage(30);
+  void updateAutoAttack(double dt, List<Enemy> enemies) {
+    if (!isAlive) return;
+    if (attackCooldown > 0) {
+      attackCooldown -= dt;
+    } else {
+      for (final enemy in enemies) {
+        if (enemy.isAlive && position.distanceTo(enemy.position) < 120) {
+          // Атакуем!
+          attackCooldown = 0.5;
+          isAttacking = true;
+          enemy.takeDamage(30);
+          Future.delayed(const Duration(milliseconds: 200), () {
+            isAttacking = false;
+          });
+          break; // Бьём только одного врага за раз
+        }
       }
     }
-    Future.delayed(const Duration(milliseconds: 200), () {
-      isAttacking = false;
-    });
   }
 
   void takeDamage(double dmg) {
@@ -52,27 +57,27 @@ class Player extends PositionComponent with CollisionCallbacks {
     
     final paint = Paint()
       ..shader = RadialGradient(
-        colors: [const Color(0xFFFF0066), const Color(0xFF660033)],
+        colors: [const material.Color(0xFFFF0066), const material.Color(0xFF660033)],
       ).createShader(Rect.fromCircle(center: center, radius: 25));
     canvas.drawCircle(center, 25, paint);
     
     final glowPaint = Paint()
-      ..color = const Color(0x66FF0066)
+      ..color = const material.Color(0x66FF0066)
       ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 15);
     canvas.drawCircle(center, 30, glowPaint);
     
     if (isAttacking) {
       final slashPaint = Paint()
-        ..color = const Color(0xAAFF3399)
+        ..color = const material.Color(0xAAFF3399)
         ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 10);
       canvas.drawCircle(center, 60, slashPaint);
     }
     
-    final eyePaint = Paint()..color = Colors.white;
+    final eyePaint = Paint()..color = material.Colors.white;
     canvas.drawCircle(Offset(center.dx - 8, center.dy - 5), 4, eyePaint);
     canvas.drawCircle(Offset(center.dx + 8, center.dy - 5), 4, eyePaint);
     
-    final pupilPaint = Paint()..color = Colors.black;
+    final pupilPaint = Paint()..color = material.Colors.black;
     canvas.drawCircle(Offset(center.dx - 8, center.dy - 5), 2, pupilPaint);
     canvas.drawCircle(Offset(center.dx + 8, center.dy - 5), 2, pupilPaint);
   }
