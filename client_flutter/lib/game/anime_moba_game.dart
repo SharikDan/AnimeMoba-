@@ -7,7 +7,7 @@ import 'joystick.dart';
 import 'hud.dart';
 import 'arena.dart';
 
-class AnimeMobaGame extends FlameGame with HasDraggables, HasCollisionDetection {
+class AnimeMobaGame extends FlameGame with HasDraggables, HasTappables, HasCollisionDetection {
   late Player player;
   late Joystick joystick;
   late HUD hud;
@@ -24,6 +24,7 @@ class AnimeMobaGame extends FlameGame with HasDraggables, HasCollisionDetection 
     add(player);
     joystick = Joystick();
     add(joystick);
+    add(AttackButton()); // Добавляем кнопку атаки
     hud = HUD();
     add(hud);
   }
