@@ -4,7 +4,7 @@ import 'package:flutter/material.dart';
 import 'enemy.dart';
 import 'anime_moba_game.dart';
 
-class Joystick extends PositionComponent with DragCallbacks {
+class Joystick extends PositionComponent with Draggable {
   final Vector2 _knobPos = Vector2.zero();
   final Vector2 _center = Vector2(100, 100);
   final double _radius = 60;
@@ -22,15 +22,15 @@ class Joystick extends PositionComponent with DragCallbacks {
   }
 
   @override
-  void onDragStart(DragStartInfo info) {
+  void onDragStart(int pointerId, Vector2 position) {
     _active = true;
-    _knobPos.setFrom(info.eventPosition.widget - position);
+    _knobPos.setFrom(position - this.position);
   }
 
   @override
-  void onDragUpdate(DragUpdateInfo info) {
+  void onDragUpdate(int pointerId, Vector2 position) {
     if (!_active) return;
-    final local = info.eventPosition.widget - position;
+    final local = position - this.position;
     final dir = local - _center;
     if (dir.length > _radius) {
       _knobPos.setFrom(_center + dir.normalized() * _radius);
@@ -40,7 +40,7 @@ class Joystick extends PositionComponent with DragCallbacks {
   }
 
   @override
-  void onDragEnd(DragEndInfo info) {
+  void onDragEnd(int pointerId) {
     _active = false;
     _knobPos.setFrom(_center);
   }
@@ -62,14 +62,15 @@ class Joystick extends PositionComponent with DragCallbacks {
   }
 }
 
-class AttackButton extends PositionComponent with TapCallbacks {
+class AttackButton extends PositionComponent with Tappable {
   AttackButton() : super(position: Vector2(0, 0), size: Vector2.all(100), anchor: Anchor.center);
 
   @override
-  void onTapDown(TapDownEvent event) {
+  bool onTapDown(TapDownInfo info) {
     final game = parent as AnimeMobaGame;
     final enemies = game.children.whereType<Enemy>().toList();
     game.player.attack(enemies);
+    return true;
   }
 
   @override
