@@ -1,45 +1,10 @@
-name: Build Anime MOBA (Win 7 + Android 5.0)
+name: Build Anime MOBA (Android Only)
 
 on:
   push:
     branches: [ "main" ]
 
 jobs:
-  build-windows:
-    runs-on: windows-2019
-    steps:
-      - uses: actions/checkout@v4
-      
-      - name: Setup Flutter 3.7.12
-        uses: subosito/flutter-action@v2
-        with:
-          flutter-version: '3.7.12'
-          channel: 'stable'
-          
-      - name: Initialize Flutter platform folders
-        run: |
-          cd client_flutter
-          # Удаляем старые папки, чтобы создать их с чистого листа
-          Remove-Item -Recurse -Force android, windows -ErrorAction SilentlyContinue
-          flutter create . --platforms=android,windows
-          
-      - name: Install deps
-        run: cd client_flutter && flutter pub get
-        
-      - name: Build Windows
-        run: |
-          cd core_cpp
-          cmake -B build_win -G "Visual Studio 16 2019" -A x64 -DCMAKE_SYSTEM_VERSION=6.1
-          cmake --build build_win --config Release
-          cd ../client_flutter
-          flutter build windows --release
-          
-      - name: Upload Windows
-        uses: actions/upload-artifact@v4
-        with:
-          name: AnimeMoba-Win7
-          path: client_flutter/build/windows/runner/Release/
-
   build-android:
     runs-on: ubuntu-latest
     steps:
@@ -57,30 +22,26 @@ jobs:
           flutter-version: '3.7.12'
           channel: 'stable'
           
-      - name: Setup NDK
+      - name: Setup Android NDK
         uses: nttld/setup-ndk@v1
         with:
           ndk-version: r25b
           
-      - name: Initialize and FIX Android config
+      - name: Prepare Flutter Project
         run: |
           cd client_flutter
-          # 1. ПОЛНОСТЬЮ удаляем старую, возможно сломанную папку android
           rm -rf android
-          # 2. Генерируем новую, идеально правильную структуру от Flutter
           flutter create . --platforms=android
-          # 3. Меняем ТОЛЬКО minSdkVersion на 21 (Android 5.0)
           sed -i 's/minSdkVersion flutter.minSdkVersion/minSdkVersion 21/g' android/app/build.gradle
-          sed -i 's/minSdkVersion [0-9]\+/minSdkVersion 21/g' android/app/build.gradle
           
-      - name: Install deps
+      - name: Install Dependencies
         run: cd client_flutter && flutter pub get
         
-      - name: Build Android
-        run: cd client_flutter && flutter build apk --release --split-per-abi
+      - name: Build Android APK
+        run: cd client_flutter && flutter build apk --release
         
-      - name: Upload Android
+      - name: Upload Android Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: AnimeMoba-Android5
-          path: client_flutter/build/app/outputs/flutter-apk/*.apk
+          name: AnimeMoba-Android-Universal
+          path: client_flutter/build/app/outputs/flutter-apk/app-release.apk
