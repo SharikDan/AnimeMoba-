@@ -32,8 +32,8 @@ to C++ before Phase 5 - it slows iteration.
 ## Roadmap
 
 Phase 1: DONE  - 1 lane, hero+bot, minions, towers, 2 abilities
-Phase 2: NEXT  - Gold, XP, levels
-Phase 3:       - Items, shop
+Phase 2: DONE  - Gold, XP, levels
+Phase 3: NEXT  - Items, shop
 Phase 4:       - 3 lanes, jungle, river, fog of war
 Phase 5:       - Network multiplayer
 Phase 6:       - Sprites, sound, meta

@@ -1,34 +1,21 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'game/anime_moba_game.dart';
+import 'screens/game_page.dart';
 
-void main() {
+void main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  SystemChrome.setPreferredOrientations([DeviceOrientation.landscapeLeft]);
-  SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersive);
+  await SystemChrome.setPreferredOrientations([DeviceOrientation.landscapeLeft]);
+  await SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
   runApp(const AnimeMobaApp());
 }
 
 class AnimeMobaApp extends StatelessWidget {
-  const AnimeMobaApp({Key? key}) : super(key: key);
-
+  const AnimeMobaApp({super.key});
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
+    return const MaterialApp(
       debugShowCheckedModeBanner: false,
-      theme: ThemeData.dark(),
-      home: const GamePage(),
-    );
-  }
-}
-
-class GamePage extends StatelessWidget {
-  const GamePage({Key? key}) : super(key: key);
-
-  @override
-  Widget build(BuildContext context) {
-    return const Scaffold(
-      body: AnimeMobaGameWidget(),
+      home: GamePage(),
     );
   }
 }

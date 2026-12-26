@@ -1,70 +1,1030 @@
 ﻿# ============================================================
-#  AnimeMoba MVP - полный bootstrap проекта
-#  Требуется: Flutter SDK в PATH (любой 3.x)
-#  Запуск:    powershell -ExecutionPolicy Bypass -File bootstrap.ps1
+#  AnimeMoba - custom ECS engine, zero deps
+#  Run: powershell -ExecutionPolicy Bypass -File .\bootstrap.ps1
 # ============================================================
 $ErrorActionPreference = 'Stop'
+$root = if ($PSScriptRoot) { $PSScriptRoot } else { (Get-Location).Path }
+Set-Location $root
 
-if (-not (Get-Command flutter -ErrorAction SilentlyContinue)) {
-    Write-Host "ERROR: 'flutter' не найден в PATH. Установи Flutter SDK." -ForegroundColor Red
-    exit 1
+function W([string]$rel, [string]$text) {
+    $full = Join-Path $root $rel
+    $dir  = Split-Path -Parent $full
+    if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
+    [System.IO.File]::WriteAllText($full, $text, (New-Object System.Text.UTF8Encoding $false))
+    Write-Host "  + $rel" -ForegroundColor DarkGray
 }
 
-$root = if ($PSScriptRoot) { $PSScriptRoot } else { (Get-Location).Path }
-$clientDir = Join-Path $root 'client_flutter'
-$coreDir   = Join-Path $root 'core_cpp'
+$hasFlutter = [bool](Get-Command flutter -ErrorAction SilentlyContinue)
+$srcMissing = -not (Test-Path 'client_flutter/lib/engine.dart')
 
-Write-Host "== AnimeMoba MVP Bootstrap ==" -ForegroundColor Cyan
-Write-Host "root: $root" -ForegroundColor DarkGray
+Write-Host "== AnimeMoba Engine Bootstrap ==" -ForegroundColor Cyan
+Write-Host "Flutter in PATH: $hasFlutter"
 
-# 1. Очистка
-foreach ($d in @($clientDir, $coreDir)) {
-    if (Test-Path $d) {
-        Write-Host "Удаляю старую папку: $d" -ForegroundColor Yellow
-        Remove-Item -Recurse -Force $d
+if ($hasFlutter) {
+    if (-not (Test-Path 'client_flutter/android')) {
+        if (-not (Test-Path 'client_flutter')) {
+            flutter create --platforms=android --project-name anime_moba --org com.animemoba client_flutter 2>&1 | Out-Null
+        } else {
+            Push-Location client_flutter
+            flutter create --platforms=android --project-name anime_moba --org com.animemoba . 2>&1 | Out-Null
+            Pop-Location
+        }
     }
 }
 
-# 2. Каркас Flutter + Android
-Write-Host "Создаю Flutter-проект (Android)..." -ForegroundColor Green
-Push-Location $root
-flutter create --platforms=android --project-name anime_moba --org com.animemoba client_flutter | Out-Null
-Pop-Location
+if ($hasFlutter -or $srcMissing) {
+    if (Test-Path 'client_flutter/lib') { Remove-Item 'client_flutter/lib' -Recurse -Force }
+    Write-Host "Writing engine + game source..." -ForegroundColor Green
 
-# 3. Утилита для записи файлов (UTF-8 без BOM)
-function Write-File([string]$relPath, [string]$content) {
-    $full = Join-Path $root $relPath
-    $dir  = Split-Path -Parent $full
-    if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
-    [System.IO.File]::WriteAllText($full, $content, (New-Object System.Text.UTF8Encoding $false))
-    Write-Host "  + $relPath" -ForegroundColor DarkGray
+    W 'client_flutter/lib/engine.dart' @'
+import 'dart:ui';
+
+class World {
+  int _nextId = 0;
+  final Set<int> entities = {};
+  final Map<int, Map<Type, Object>> _components = {};
+
+  int create() {
+    final id = _nextId++;
+    entities.add(id);
+    return id;
+  }
+
+  void destroy(int id) {
+    entities.remove(id);
+    _components.remove(id);
+  }
+
+  void add<T>(int id, T c) {
+    final map = _components.putIfAbsent(id, () => <Type, Object>{});
+    map[T] = c;
+  }
+
+  T? get<T>(int id) => _components[id]?[T] as T?;
+
+  bool has<T>(int id) => _components[id]?.containsKey(T) ?? false;
+
+  void remove<T>(int id) => _components[id]?.remove(T);
+
+  Iterable<int> query(List<Type> types) sync* {
+    for (final id in entities.toList()) {
+      final comps = _components[id];
+      if (comps == null) continue;
+      var ok = true;
+      for (final t in types) {
+        if (!comps.containsKey(t)) { ok = false; break; }
+      }
+      if (ok) yield id;
+    }
+  }
 }
 
-# ============================================================
-#  pubspec.yaml
-# ============================================================
-Write-File 'client_flutter/pubspec.yaml' @'
-name: anime_moba
-description: Anime MOBA MVP
-publish_to: 'none'
-version: 0.1.0+1
+abstract class System {
+  void update(World world, double dt);
+}
 
-environment:
-  sdk: '>=2.19.0 <4.0.0'
+class GameLoop {
+  static const double fixedDt = 1.0 / 60.0;
+  static const double maxFrame = 0.25;
+  double _acc = 0;
 
-dependencies:
-  flutter:
-    sdk: flutter
-  flame: ^1.6.0
+  void tick(double frameDt, void Function(double dt) update) {
+    _acc += frameDt.clamp(0.0, maxFrame);
+    while (_acc >= fixedDt) {
+      update(fixedDt);
+      _acc -= fixedDt;
+    }
+  }
+}
 
-flutter:
-  uses-material-design: true
+class Camera {
+  Offset position = Offset.zero;
+  double zoom = 0.75;
+  Size viewport = Size.zero;
+
+  void apply(Canvas canvas) {
+    canvas.save();
+    canvas.translate(viewport.width / 2, viewport.height / 2);
+    canvas.scale(zoom);
+    canvas.translate(-position.dx, -position.dy);
+  }
+
+  void restore(Canvas canvas) => canvas.restore();
+
+  Offset screenToWorld(Offset s) {
+    final c = Offset(viewport.width / 2, viewport.height / 2);
+    return (s - c) / zoom + position;
+  }
+}
+
+bool circleOverlap(Offset a, double ra, Offset b, double rb) {
+  final dx = a.dx - b.dx;
+  final dy = a.dy - b.dy;
+  final r = ra + rb;
+  return dx * dx + dy * dy <= r * r;
+}
 '@
 
-# ============================================================
-#  lib/main.dart
-# ============================================================
-Write-File 'client_flutter/lib/main.dart' @'
+    W 'client_flutter/lib/game/config.dart' @'
+class GameConfig {
+  static const double worldWidth = 3200;
+  static const double laneY = 400;
+  static const double laneHeight = 160;
+
+  static const double minionSpawnInterval = 7.0;
+  static const double minionSpeed = 55;
+  static const double minionHp = 180;
+  static const double minionDamage = 18;
+  static const double minionAttackRange = 45;
+  static const double minionAttackCooldown = 1.2;
+  static const double minionRadius = 12;
+
+  static const double heroSpeed = 150;
+  static const double heroHp = 900;
+  static const double heroDamage = 55;
+  static const double heroAttackRange = 130;
+  static const double heroAttackCooldown = 0.9;
+  static const double heroRadius = 22;
+  static const double heroMana = 300;
+  static const double heroManaRegen = 12;
+
+  static const double towerHp = 2500;
+  static const double towerDamage = 90;
+  static const double towerAttackRange = 230;
+  static const double towerAttackCooldown = 1.0;
+  static const double towerRadius = 35;
+
+  static const double respawnDelay = 5.0;
+
+  static const int minionGold = 30;
+  static const int minionXp = 40;
+  static const int towerGold = 300;
+  static const int towerXp = 200;
+  static const int heroKillGold = 200;
+  static const int heroKillXp = 150;
+
+  static const int maxLevel = 18;
+  static const int xpBase = 100;
+  static const int xpGrowth = 60;
+  static const double hpPerLevel = 80;
+  static const double damagePerLevel = 6;
+  static const double manaPerLevel = 30;
+  static const double xpRadius = 700;
+
+  static const double blueTowerX = 220;
+  static const double redTowerX = worldWidth - 220;
+  static const double blueSpawnX = 360;
+  static const double redSpawnX = worldWidth - 360;
+  static const double blueMinionX = 320;
+  static const double redMinionX = worldWidth - 320;
+
+  static int xpForLevel(int level) => xpBase + (level - 1) * xpGrowth;
+}
+'@
+
+    W 'client_flutter/lib/game/components.dart' @'
+import 'dart:ui';
+
+enum Team { blue, red }
+
+class Position {
+  Offset value;
+  Position(this.value);
+}
+
+class MoveSpeed {
+  final double value;
+  MoveSpeed(this.value);
+}
+
+class Health {
+  double current;
+  double max;
+  int? lastAttackerId;
+  Health({required this.max}) : current = max;
+  bool get isAlive => current > 0;
+  void damage(double a) => current = (current - a).clamp(0.0, max);
+  void heal(double a) => current = (current + a).clamp(0.0, max);
+}
+
+class Attack {
+  double damage;
+  final double range;
+  final double cooldownMax;
+  double cooldown = 0;
+  Attack({required this.damage, required this.range, required this.cooldownMax});
+  bool get ready => cooldown <= 0;
+}
+
+class TeamComp {
+  final Team team;
+  TeamComp(this.team);
+}
+
+class Renderable {
+  final double radius;
+  final Color color;
+  final bool isSquare;
+  Renderable({required this.radius, required this.color, this.isSquare = false});
+}
+
+class MinionTag { const MinionTag(); }
+
+class TowerTag { const TowerTag(); }
+
+class HeroTag {
+  final bool isBot;
+  int level = 1;
+  int xp = 0;
+  int gold = 0;
+  HeroTag({required this.isBot});
+}
+
+class ProjectileTag {
+  Offset velocity;
+  final double damage;
+  final Team team;
+  final int? casterId;
+  double ttl = 2.5;
+  ProjectileTag({required this.velocity, required this.damage, required this.team, this.casterId});
+}
+
+class AITag {
+  double thinkTimer = 0;
+}
+
+class MoveTarget {
+  Offset? value;
+  MoveTarget([this.value]);
+}
+
+class DeadTag {
+  double timer;
+  DeadTag(this.timer);
+}
+
+class Mana {
+  double current;
+  double max;
+  final double regen;
+  Mana({required this.max, required this.regen}) : current = max;
+  void tick(double dt) => current = (current + regen * dt).clamp(0.0, max);
+}
+
+class Ability {
+  final String name;
+  final double cooldown;
+  final double manaCost;
+  final String type;
+  final double damage;
+  double remaining = 0;
+  Ability({required this.name, required this.cooldown, required this.manaCost, required this.type, this.damage = 0});
+  bool get ready => remaining <= 0;
+}
+
+class Abilities {
+  final List<Ability> list;
+  Abilities(this.list);
+}
+'@
+
+    W 'client_flutter/lib/game/factories.dart' @'
+import 'dart:ui';
+import '../engine.dart';
+import 'components.dart';
+import 'config.dart';
+
+int createHero(World world, Team team, Offset pos, bool isBot) {
+  final id = world.create();
+  world.add(id, Position(pos));
+  world.add(id, TeamComp(team));
+  world.add(id, Health(max: GameConfig.heroHp));
+  world.add(id, Attack(damage: GameConfig.heroDamage, range: GameConfig.heroAttackRange, cooldownMax: GameConfig.heroAttackCooldown));
+  world.add(id, MoveSpeed(GameConfig.heroSpeed));
+  world.add(id, Renderable(radius: GameConfig.heroRadius, color: team == Team.blue ? const Color(0xFF4488FF) : const Color(0xFFFF4444)));
+  world.add(id, HeroTag(isBot: isBot));
+  world.add(id, Mana(max: GameConfig.heroMana, regen: GameConfig.heroManaRegen));
+  world.add(id, Abilities([
+    Ability(name: '\u041E\u0433\u043E\u043D\u044C', cooldown: 4, manaCost: 50, type: 'projectile', damage: 150),
+    Ability(name: '\u0425\u0438\u043B', cooldown: 12, manaCost: 80, type: 'self_heal', damage: 300),
+  ]));
+  world.add(id, MoveTarget());
+  if (isBot) world.add(id, AITag());
+  return id;
+}
+
+int createMinion(World world, Team team, Offset pos) {
+  final id = world.create();
+  world.add(id, Position(pos));
+  world.add(id, TeamComp(team));
+  world.add(id, Health(max: GameConfig.minionHp));
+  world.add(id, Attack(damage: GameConfig.minionDamage, range: GameConfig.minionAttackRange, cooldownMax: GameConfig.minionAttackCooldown));
+  world.add(id, MoveSpeed(GameConfig.minionSpeed));
+  world.add(id, Renderable(radius: GameConfig.minionRadius, color: team == Team.blue ? const Color(0xFF4488FF) : const Color(0xFFFF4444)));
+  world.add(id, MinionTag());
+  world.add(id, MoveTarget());
+  return id;
+}
+
+int createTower(World world, Team team, Offset pos) {
+  final id = world.create();
+  world.add(id, Position(pos));
+  world.add(id, TeamComp(team));
+  world.add(id, Health(max: GameConfig.towerHp));
+  world.add(id, Attack(damage: GameConfig.towerDamage, range: GameConfig.towerAttackRange, cooldownMax: GameConfig.towerAttackCooldown));
+  world.add(id, MoveSpeed(0));
+  world.add(id, Renderable(radius: GameConfig.towerRadius, color: team == Team.blue ? const Color(0xFF0000AA) : const Color(0xFFAA0000), isSquare: true));
+  world.add(id, TowerTag());
+  return id;
+}
+'@
+
+    W 'client_flutter/lib/game/abilities.dart' @'
+import 'dart:ui';
+import '../engine.dart';
+import 'components.dart';
+
+void useAbility(World world, int heroId, int index) {
+  if (!world.has<Abilities>(heroId)) return;
+  if (!world.has<Mana>(heroId)) return;
+  if (!world.has<Position>(heroId)) return;
+  if (!world.has<TeamComp>(heroId)) return;
+
+  final abilities = world.get<Abilities>(heroId)!;
+  if (index < 0 || index >= abilities.list.length) return;
+  final ab = abilities.list[index];
+  if (!ab.ready) return;
+
+  final mana = world.get<Mana>(heroId)!;
+  if (mana.current < ab.manaCost) return;
+
+  final pos = world.get<Position>(heroId)!.value;
+  final team = world.get<TeamComp>(heroId)!.team;
+
+  if (ab.type == 'projectile') {
+    int? targetId;
+    double bestDist = double.infinity;
+    for (final e in world.query([Position, TeamComp, Health])) {
+      final t = world.get<TeamComp>(e)!.team;
+      if (t == team) continue;
+      if (!world.get<Health>(e)!.isAlive) continue;
+      if (world.has<DeadTag>(e)) continue;
+      if (world.has<ProjectileTag>(e)) continue;
+      final d = (world.get<Position>(e)!.value - pos).distance;
+      if (d <= 900 && d < bestDist) {
+        bestDist = d;
+        targetId = e;
+      }
+    }
+    if (targetId == null) return;
+    final targetPos = world.get<Position>(targetId)!.value;
+    final dir = targetPos - pos;
+    final len = dir.distance;
+    if (len < 0.01) return;
+    final velocity = (dir / len) * 600;
+
+    final proj = world.create();
+    world.add(proj, Position(pos + (dir / len) * 30));
+    world.add(proj, Renderable(radius: 9, color: const Color(0xFF00FFFF)));
+    world.add(proj, TeamComp(team));
+    world.add(proj, ProjectileTag(velocity: velocity, damage: ab.damage, team: team, casterId: heroId));
+  } else if (ab.type == 'self_heal') {
+    final health = world.get<Health>(heroId);
+    if (health != null) health.heal(ab.damage);
+  }
+
+  mana.current -= ab.manaCost;
+  ab.remaining = ab.cooldown;
+}
+'@
+
+    W 'client_flutter/lib/game/systems.dart' @'
+import 'dart:ui';
+import '../engine.dart';
+import 'abilities.dart';
+import 'components.dart';
+import 'config.dart';
+import 'factories.dart';
+
+class SpawnSystem extends System {
+  double _timer = 0;
+  int _wave = 0;
+
+  @override
+  void update(World world, double dt) {
+    _timer += dt;
+    if (_timer < GameConfig.minionSpawnInterval) return;
+    _timer = 0;
+    _wave++;
+    final idx = (_wave % 3) - 1;
+    createMinion(world, Team.blue, Offset(GameConfig.blueMinionX, GameConfig.laneY + idx * 30.0));
+    createMinion(world, Team.red, Offset(GameConfig.redMinionX, GameConfig.laneY + idx * 30.0));
+  }
+}
+
+class AISystem extends System {
+  @override
+  void update(World world, double dt) {
+    for (final id in world.query([AITag, Position, TeamComp, Health]).toList()) {
+      if (!world.get<Health>(id)!.isAlive) continue;
+      if (world.has<DeadTag>(id)) continue;
+
+      final ai = world.get<AITag>(id)!;
+      ai.thinkTimer += dt;
+      if (ai.thinkTimer < 0.2) continue;
+      ai.thinkTimer = 0;
+
+      final pos = world.get<Position>(id)!.value;
+      final team = world.get<TeamComp>(id)!.team;
+
+      int? targetId;
+      double bestScore = double.infinity;
+      for (final t in world.query([Position, TeamComp, Health])) {
+        if (world.get<TeamComp>(t)!.team == team) continue;
+        if (!world.get<Health>(t)!.isAlive) continue;
+        if (world.has<DeadTag>(t)) continue;
+        if (world.has<ProjectileTag>(t)) continue;
+        final d = (world.get<Position>(t)!.value - pos).distance;
+        double weight = 1.0;
+        if (world.has<HeroTag>(t)) weight = 0.5;
+        if (world.has<TowerTag>(t)) weight = 2.0;
+        final score = d * weight;
+        if (score < bestScore) { bestScore = score; targetId = t; }
+      }
+
+      if (targetId == null) {
+        for (final t in world.query([TowerTag, TeamComp, Position])) {
+          if (world.get<TeamComp>(t)!.team != team) {
+            world.get<MoveTarget>(id)!.value = world.get<Position>(t)!.value;
+            break;
+          }
+        }
+        continue;
+      }
+
+      world.get<MoveTarget>(id)!.value = world.get<Position>(targetId)!.value;
+      _tryAbilities(world, id);
+    }
+  }
+
+  void _tryAbilities(World world, int heroId) {
+    if (!world.has<Abilities>(heroId)) return;
+    final abilities = world.get<Abilities>(heroId)!;
+    final mana = world.get<Mana>(heroId)!;
+    final health = world.get<Health>(heroId)!;
+    final pos = world.get<Position>(heroId)!.value;
+    final team = world.get<TeamComp>(heroId)!.team;
+
+    for (int i = 0; i < abilities.list.length; i++) {
+      final ab = abilities.list[i];
+      if (!ab.ready) continue;
+      if (mana.current < ab.manaCost) continue;
+
+      if (ab.type == 'self_heal') {
+        if (health.current < health.max * 0.5) useAbility(world, heroId, i);
+      } else if (ab.type == 'projectile') {
+        bool hasTarget = false;
+        for (final e in world.query([Position, TeamComp, Health])) {
+          if (world.get<TeamComp>(e)!.team == team) continue;
+          if (!world.get<Health>(e)!.isAlive) continue;
+          final d = (world.get<Position>(e)!.value - pos).distance;
+          if (d < 700) { hasTarget = true; break; }
+        }
+        if (hasTarget) useAbility(world, heroId, i);
+      }
+    }
+  }
+}
+
+class MovementSystem extends System {
+  @override
+  void update(World world, double dt) {
+    for (final id in world.query([Position, MoveSpeed, MoveTarget]).toList()) {
+      if (world.has<DeadTag>(id)) continue;
+      final speed = world.get<MoveSpeed>(id)!.value;
+      if (speed <= 0) continue;
+
+      final pos = world.get<Position>(id)!.value;
+      final target = world.get<MoveTarget>(id)!.value;
+      if (target == null) continue;
+
+      final dir = target - pos;
+      final len = dir.distance;
+      if (len < 6) { world.get<MoveTarget>(id)!.value = null; continue; }
+      world.get<Position>(id)!.value = pos + (dir / len) * speed * dt;
+    }
+  }
+}
+
+class CombatSystem extends System {
+  @override
+  void update(World world, double dt) {
+    for (final id in world.query([Attack, Position, TeamComp, Health]).toList()) {
+      if (!world.get<Health>(id)!.isAlive) continue;
+      if (world.has<DeadTag>(id)) continue;
+
+      final attack = world.get<Attack>(id)!;
+      if (attack.cooldown > 0) { attack.cooldown -= dt; continue; }
+
+      final pos = world.get<Position>(id)!.value;
+      final team = world.get<TeamComp>(id)!.team;
+
+      int? targetId;
+      double bestDist = double.infinity;
+      for (final t in world.query([Position, TeamComp, Health])) {
+        if (world.get<TeamComp>(t)!.team == team) continue;
+        if (!world.get<Health>(t)!.isAlive) continue;
+        if (world.has<DeadTag>(t)) continue;
+        if (world.has<ProjectileTag>(t)) continue;
+        final d = (world.get<Position>(t)!.value - pos).distance;
+        if (d <= attack.range && d < bestDist) { bestDist = d; targetId = t; }
+      }
+
+      if (targetId == null) continue;
+      final targetHealth = world.get<Health>(targetId)!;
+      targetHealth.damage(attack.damage);
+      targetHealth.lastAttackerId = id;
+      attack.cooldown = attack.cooldownMax;
+    }
+  }
+}
+
+class ProjectileSystem extends System {
+  @override
+  void update(World world, double dt) {
+    for (final id in world.query([ProjectileTag, Position]).toList()) {
+      final tag = world.get<ProjectileTag>(id)!;
+      tag.ttl -= dt;
+      if (tag.ttl <= 0) { world.destroy(id); continue; }
+
+      final pos = world.get<Position>(id)!.value;
+      world.get<Position>(id)!.value = pos + tag.velocity * dt;
+
+      for (final t in world.query([Position, TeamComp, Health, Renderable])) {
+        if (t == id) continue;
+        if (world.has<ProjectileTag>(t)) continue;
+        if (world.get<TeamComp>(t)!.team == tag.team) continue;
+        if (!world.get<Health>(t)!.isAlive) continue;
+        if (world.has<DeadTag>(t)) continue;
+
+        final tPos = world.get<Position>(t)!.value;
+        final tRad = world.get<Renderable>(t)!.radius;
+        if (circleOverlap(world.get<Position>(id)!.value, 9, tPos, tRad)) {
+          final tHealth = world.get<Health>(t)!;
+          tHealth.damage(tag.damage);
+          tHealth.lastAttackerId = tag.casterId;
+          world.destroy(id);
+          break;
+        }
+      }
+    }
+  }
+}
+
+class HeroSystem extends System {
+  @override
+  void update(World world, double dt) {
+    for (final id in world.query([HeroTag, Mana, Abilities])) {
+      if (world.has<DeadTag>(id)) continue;
+      world.get<Mana>(id)!.tick(dt);
+      for (final ab in world.get<Abilities>(id)!.list) {
+        if (ab.remaining > 0) ab.remaining -= dt;
+      }
+    }
+  }
+}
+
+class DeathSystem extends System {
+  @override
+  void update(World world, double dt) {
+    for (final id in world.query([Health]).toList()) {
+      final health = world.get<Health>(id)!;
+      if (health.isAlive) continue;
+      if (world.has<DeadTag>(id)) continue;
+
+      if (health.lastAttackerId != null) {
+        final killer = health.lastAttackerId!;
+        if (world.entities.contains(killer) && world.has<HeroTag>(killer)) {
+          world.get<HeroTag>(killer)!.gold += _goldValue(world, id);
+        }
+      }
+
+      final pos = world.has<Position>(id) ? world.get<Position>(id)!.value : Offset.zero;
+      final xp = _xpValue(world, id);
+      for (final h in world.query([HeroTag, Position, Health])) {
+        if (world.has<DeadTag>(h)) continue;
+        if (!world.get<Health>(h)!.isAlive) continue;
+        if ((world.get<Position>(h)!.value - pos).distance <= GameConfig.xpRadius) {
+          _giveXp(world, h, xp);
+        }
+      }
+
+      if (world.has<HeroTag>(id)) {
+        world.add(id, DeadTag(GameConfig.respawnDelay));
+      } else if (world.has<TowerTag>(id)) {
+        world.winnerTeam = world.get<TeamComp>(id)!.team == Team.blue ? Team.red : Team.blue;
+        world.gameOver = true;
+        world.destroy(id);
+      } else {
+        world.destroy(id);
+      }
+    }
+  }
+
+  int _goldValue(World w, int id) {
+    if (w.has<HeroTag>(id)) return GameConfig.heroKillGold;
+    if (w.has<TowerTag>(id)) return GameConfig.towerGold;
+    if (w.has<MinionTag>(id)) return GameConfig.minionGold;
+    return 0;
+  }
+
+  int _xpValue(World w, int id) {
+    if (w.has<HeroTag>(id)) return GameConfig.heroKillXp;
+    if (w.has<TowerTag>(id)) return GameConfig.towerXp;
+    if (w.has<MinionTag>(id)) return GameConfig.minionXp;
+    return 0;
+  }
+
+  void _giveXp(World w, int heroId, int amount) {
+    final tag = w.get<HeroTag>(heroId)!;
+    if (tag.level >= GameConfig.maxLevel) return;
+    tag.xp += amount;
+    while (tag.level < GameConfig.maxLevel) {
+      final needed = GameConfig.xpForLevel(tag.level);
+      if (tag.xp < needed) break;
+      tag.xp -= needed;
+      tag.level++;
+      final health = w.get<Health>(heroId);
+      if (health != null) {
+        health.max += GameConfig.hpPerLevel;
+        health.current = health.max;
+      }
+      final atk = w.get<Attack>(heroId);
+      if (atk != null) atk.damage += GameConfig.damagePerLevel;
+      final mana = w.get<Mana>(heroId);
+      if (mana != null) {
+        mana.max += GameConfig.manaPerLevel;
+        mana.current = mana.max;
+      }
+    }
+  }
+}
+
+class RespawnSystem extends System {
+  @override
+  void update(World world, double dt) {
+    for (final id in world.query([DeadTag, HeroTag]).toList()) {
+      final tag = world.get<DeadTag>(id)!;
+      tag.timer -= dt;
+      if (tag.timer > 0) continue;
+      world.remove<DeadTag>(id);
+      final health = world.get<Health>(id);
+      if (health != null) health.current = health.max;
+      final mana = world.get<Mana>(id);
+      if (mana != null) mana.current = mana.max;
+      final team = world.get<TeamComp>(id)!.team;
+      final pos = world.get<Position>(id);
+      if (pos != null) {
+        pos.value = Offset(team == Team.blue ? GameConfig.blueSpawnX : GameConfig.redSpawnX, GameConfig.laneY);
+      }
+      world.get<MoveTarget>(id)?.value = null;
+    }
+  }
+}
+'@
+
+    W 'client_flutter/lib/game/scene.dart' @'
+import 'dart:ui';
+import '../engine.dart';
+import 'components.dart';
+import 'config.dart';
+import 'factories.dart';
+import 'systems.dart';
+
+void setupBattle(World world) {
+  world.addSystem(SpawnSystem());
+  world.addSystem(AISystem());
+  world.addSystem(MovementSystem());
+  world.addSystem(CombatSystem());
+  world.addSystem(HeroSystem());
+  world.addSystem(ProjectileSystem());
+  world.addSystem(DeathSystem());
+  world.addSystem(RespawnSystem());
+
+  world.blueTowerId = createTower(world, Team.blue, Offset(GameConfig.blueTowerX, GameConfig.laneY));
+  world.redTowerId  = createTower(world, Team.red,  Offset(GameConfig.redTowerX, GameConfig.laneY));
+  world.playerHeroId = createHero(world, Team.blue, Offset(GameConfig.blueSpawnX, GameConfig.laneY), false);
+  world.enemyHeroId  = createHero(world, Team.red,  Offset(GameConfig.redSpawnX, GameConfig.laneY), true);
+}
+'@
+
+    W 'client_flutter/lib/game/painter.dart' @'
+import 'dart:ui';
+import 'package:flutter/material.dart';
+import '../engine.dart';
+import 'components.dart';
+import 'config.dart';
+
+class WorldPainter extends CustomPainter {
+  final World world;
+  final Camera camera;
+
+  WorldPainter({required this.world, required this.camera, required Listenable repaint}) : super(repaint: repaint);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    camera.viewport = size;
+
+    final bg = Paint()..color = const Color(0xFF1A2A1A);
+    canvas.drawRect(Rect.fromLTWH(0, 0, size.width, size.height), bg);
+
+    camera.apply(canvas);
+
+    final lanePaint = Paint()..color = const Color(0xFF3A4A2A);
+    canvas.drawRect(
+      Rect.fromLTWH(0, GameConfig.laneY - GameConfig.laneHeight / 2, GameConfig.worldWidth, GameConfig.laneHeight),
+      lanePaint,
+    );
+
+    final paint = Paint()..style = PaintingStyle.fill;
+    for (final id in world.query([Position, Renderable])) {
+      if (world.has<DeadTag>(id)) continue;
+      final h = world.get<Health>(id);
+      if (h != null && !h.isAlive) continue;
+
+      final pos = world.get<Position>(id)!.value;
+      final rend = world.get<Renderable>(id)!;
+
+      canvas.save();
+      canvas.translate(pos.dx, pos.dy);
+
+      paint.color = rend.color;
+      if (rend.isSquare) {
+        canvas.drawRect(Rect.fromCircle(center: Offset.zero, radius: rend.radius), paint);
+      } else {
+        canvas.drawCircle(Offset.zero, rend.radius, paint);
+      }
+
+      if (h != null && !world.has<ProjectileTag>(id)) {
+        _drawBar(canvas, paint, rend.radius, h);
+      }
+
+      canvas.restore();
+    }
+
+    camera.restore(canvas);
+  }
+
+  void _drawBar(Canvas canvas, Paint paint, double radius, Health h) {
+    final w = radius * 2;
+    const bh = 5.0;
+    final top = -radius - 12;
+    paint.color = const Color(0x88000000);
+    canvas.drawRect(Rect.fromLTWH(-radius, top, w, bh), paint);
+    final frac = (h.current / h.max).clamp(0.0, 1.0);
+    paint.color = const Color(0xFF44FF44);
+    canvas.drawRect(Rect.fromLTWH(-radius, top, w * frac, bh), paint);
+  }
+
+  @override
+  bool shouldRepaint(covariant WorldPainter oldDelegate) => false;
+}
+'@
+
+    W 'client_flutter/lib/screens/game_page.dart' @'
+import 'dart:async';
+import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
+import '../engine.dart';
+import '../game/abilities.dart';
+import '../game/components.dart';
+import '../game/config.dart';
+import '../game/painter.dart';
+import '../game/scene.dart';
+
+class GamePage extends StatefulWidget {
+  const GamePage({super.key});
+  @override
+  State<GamePage> createState() => _GamePageState();
+}
+
+class _GamePageState extends State<GamePage> with SingleTickerProviderStateMixin {
+  final World _world = World();
+  final Camera _camera = Camera();
+  final GameLoop _loop = GameLoop();
+  final ValueNotifier<int> _repaint = ValueNotifier<int>(0);
+  final ValueNotifier<int> _hud = ValueNotifier<int>(0);
+
+  late final Ticker _ticker;
+  Duration? _lastElapsed;
+  int _hudCounter = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    setupBattle(_world);
+    _ticker = createTicker(_onTick)..start();
+  }
+
+  void _onTick(Duration elapsed) {
+    if (_lastElapsed != null) {
+      final raw = (elapsed - _lastElapsed!).inMicroseconds / 1000000.0;
+      _loop.tick(raw, (dt) => _world.update(dt));
+    }
+    _lastElapsed = elapsed;
+
+    final heroId = _world.playerHeroId;
+    if (heroId != null && _world.entities.contains(heroId) && _camera.viewport.width > 0) {
+      final pos = _world.get<Position>(heroId)?.value;
+      if (pos != null) {
+        final halfView = _camera.viewport.width / 2 / _camera.zoom;
+        final maxX = GameConfig.worldWidth - halfView;
+        var cx = pos.dx;
+        if (cx < halfView) cx = halfView;
+        if (cx > maxX) cx = maxX;
+        _camera.position = Offset(cx, GameConfig.laneY);
+      }
+    }
+
+    _repaint.value++;
+    _hudCounter++;
+    if (_hudCounter >= 6) {
+      _hudCounter = 0;
+      _hud.value++;
+    }
+  }
+
+  @override
+  void dispose() {
+    _ticker.dispose();
+    _repaint.dispose();
+    _hud.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: LayoutBuilder(
+        builder: (context, constraints) {
+          return Stack(
+            children: [
+              GestureDetector(
+                onTapDown: (d) => _onTap(d, constraints.biggest),
+                child: CustomPaint(
+                  size: constraints.biggest,
+                  painter: WorldPainter(world: _world, camera: _camera, repaint: _repaint),
+                ),
+              ),
+              _Hud(world: _world, camera: _camera, hudNotifier: _hud),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  void _onTap(TapDownDetails details, Size viewport) {
+    if (_world.gameOver) return;
+    final heroId = _world.playerHeroId;
+    if (heroId == null) return;
+    if (_world.has<DeadTag>(heroId)) return;
+
+    _camera.viewport = viewport;
+    final worldPos = _camera.screenToWorld(details.localPosition);
+    _world.get<MoveTarget>(heroId)?.value = Offset(worldPos.dx, GameConfig.laneY);
+  }
+}
+
+class _Hud extends StatelessWidget {
+  final World world;
+  final Camera camera;
+  final ValueNotifier<int> hudNotifier;
+
+  const _Hud({required this.world, required this.camera, required this.hudNotifier});
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<int>(
+      valueListenable: hudNotifier,
+      builder: (context, _, __) => _build(context),
+    );
+  }
+
+  Widget _build(BuildContext context) {
+    final heroId = world.playerHeroId;
+    if (heroId == null || !world.entities.contains(heroId)) return const SizedBox.shrink();
+
+    final health = world.get<Health>(heroId);
+    final mana = world.get<Mana>(heroId);
+    final tag = world.get<HeroTag>(heroId);
+    final abilities = world.get<Abilities>(heroId);
+    if (health == null || mana == null || tag == null || abilities == null) return const SizedBox.shrink();
+
+    return Stack(children: [
+      Positioned(top: 16, left: 16, child: SafeArea(child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(children: [
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              decoration: BoxDecoration(
+                color: Colors.amber.shade800,
+                borderRadius: BorderRadius.circular(4),
+                border: Border.all(color: Colors.white, width: 1.5),
+              ),
+              child: Text('LV ${tag.level}', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14)),
+            ),
+            const SizedBox(width: 8),
+            _bar('HP', health.current / health.max, Colors.red),
+          ]),
+          const SizedBox(height: 4),
+          Padding(
+            padding: const EdgeInsets.only(left: 68),
+            child: _bar('MP', mana.current / mana.max, Colors.blue),
+          ),
+          const SizedBox(height: 4),
+          Padding(
+            padding: const EdgeInsets.only(left: 68),
+            child: _bar('XP', tag.xp / GameConfig.xpForLevel(tag.level), Colors.purple),
+          ),
+        ],
+      ))),
+      Positioned(top: 16, right: 16, child: SafeArea(child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        decoration: BoxDecoration(
+          color: Colors.black.withOpacity(0.6),
+          borderRadius: BorderRadius.circular(6),
+          border: Border.all(color: Colors.amber, width: 1.5),
+        ),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          const Icon(Icons.monetization_on, color: Colors.amber, size: 18),
+          const SizedBox(width: 6),
+          Text('${tag.gold}', style: const TextStyle(color: Colors.amber, fontWeight: FontWeight.bold, fontSize: 16)),
+        ]),
+      ))),
+      Positioned(bottom: 24, right: 24, child: SafeArea(child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (int i = 0; i < abilities.list.length; i++)
+            Padding(
+              padding: const EdgeInsets.only(left: 12),
+              child: _abilityButton(heroId, abilities.list[i], i, mana),
+            ),
+        ],
+      ))),
+      if (world.gameOver)
+        Positioned.fill(child: Container(
+          color: Colors.black.withOpacity(0.65),
+          alignment: Alignment.center,
+          child: Text(
+            world.winnerTeam == Team.blue
+                ? '\u041F\u041E\u0411\u0415\u0414\u0410 \u0421\u0418\u041D\u0418\u0425'
+                : '\u041F\u041E\u0411\u0415\u0414\u0410 \u041A\u0420\u0410\u0421\u041D\u042B\u0425',
+            style: const TextStyle(color: Colors.white, fontSize: 48, fontWeight: FontWeight.bold),
+          ),
+        )),
+    ]);
+  }
+
+  Widget _bar(String label, double frac, Color color) {
+    return Row(children: [
+      SizedBox(width: 30, child: Text(label, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 12))),
+      Container(
+        width: 160, height: 14,
+        decoration: BoxDecoration(color: Colors.black54, border: Border.all(color: Colors.white24)),
+        child: FractionallySizedBox(
+          alignment: Alignment.centerLeft,
+          widthFactor: frac.clamp(0.0, 1.0),
+          child: Container(color: color),
+        ),
+      ),
+    ]);
+  }
+
+  Widget _abilityButton(int heroId, Ability ab, int i, Mana mana) {
+    final ready = ab.ready && mana.current >= ab.manaCost;
+    return GestureDetector(
+      onTap: ready ? () => useAbility(world, heroId, i) : null,
+      child: Container(
+        width: 70, height: 70,
+        decoration: BoxDecoration(
+          color: (ready ? Colors.blue.shade700 : Colors.grey.shade800).withOpacity(0.85),
+          shape: BoxShape.circle,
+          border: Border.all(color: Colors.white, width: 2),
+        ),
+        child: Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Text(ab.name, style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold)),
+          if (!ab.ready)
+            Text(ab.remaining.toStringAsFixed(1), style: const TextStyle(color: Colors.yellow, fontSize: 12)),
+        ])),
+      ),
+    );
+  }
+}
+'@
+
+    W 'client_flutter/lib/main.dart' @'
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'screens/game_page.dart';
@@ -78,7 +1038,6 @@ void main() async {
 
 class AnimeMobaApp extends StatelessWidget {
   const AnimeMobaApp({super.key});
-
   @override
   Widget build(BuildContext context) {
     return const MaterialApp(
@@ -88,919 +1047,136 @@ class AnimeMobaApp extends StatelessWidget {
   }
 }
 '@
-
-# ============================================================
-#  lib/game/game_config.dart
-# ============================================================
-Write-File 'client_flutter/lib/game/game_config.dart' @'
-class GameConfig {
-  static const double worldWidth = 3200;
-  static const double laneY = 400;
-
-  static const double minionSpawnInterval = 7.0;
-  static const double minionSpeed = 55;
-
-  static const double heroSpeed = 150;
-  static const double heroAttackRange = 130;
-  static const double heroAttackCooldown = 0.9;
-
-  static const double minionAttackRange = 45;
-  static const double minionAttackCooldown = 1.2;
-
-  static const double towerAttackRange = 230;
-  static const double towerAttackCooldown = 1.0;
-
-  static const double respawnDelay = 5.0;
 }
-'@
 
-# ============================================================
-#  lib/game/unit.dart
-# ============================================================
-Write-File 'client_flutter/lib/game/unit.dart' @'
-import 'package:flame/components.dart';
-import 'package:flutter/material.dart';
-import 'moba_game.dart';
+# Add system management to World via extension on engine.dart
+$enginePath = Join-Path $root 'client_flutter/lib/engine.dart'
+if (Test-Path $enginePath) {
+    $c = [System.IO.File]::ReadAllText($enginePath, [System.Text.Encoding]::UTF8)
+    if ($c -notmatch 'addSystem') {
+        $ext = @'
 
-enum Team { blue, red }
+extension WorldSystems on World {
+  static final Map<World, List<System>> _systems = {};
 
-abstract class Unit extends PositionComponent with HasGameRef<MobaGame> {
-  final Team team;
-  final double maxHp;
-  double hp;
-  final double attackDamage;
-  final double attackRange;
-  final double attackCooldownMax;
-  double attackCooldown = 0;
-  final double moveSpeed;
-  final double radius;
-
-  Unit({
-    required this.team,
-    required Vector2 position,
-    required this.maxHp,
-    required this.attackDamage,
-    required this.attackRange,
-    required this.attackCooldownMax,
-    required this.moveSpeed,
-    required this.radius,
-  })  : hp = maxHp,
-        super(
-          position: position.clone(),
-          size: Vector2.all(radius * 2),
-          anchor: Anchor.center,
-        );
-
-  bool get isAlive => hp > 0;
-
-  void takeDamage(double amount) {
-    if (!isAlive) return;
-    hp = (hp - amount).clamp(0.0, maxHp);
-    if (hp <= 0) onDeath();
+  void addSystem(System s) {
+    _systems.putIfAbsent(this, () => []).add(s);
   }
-
-  void onDeath();
-
-  Unit? findNearestEnemyInRange([double? range]) {
-    final r = range ?? attackRange;
-    Unit? best;
-    double bestDist = double.infinity;
-    for (final u in gameRef.units) {
-      if (u.team == team || !u.isAlive) continue;
-      final d = position.distanceTo(u.position);
-      if (d <= r && d < bestDist) {
-        bestDist = d;
-        best = u;
-      }
-    }
-    return best;
-  }
-
-  void tryAttack(Unit target, double dt) {
-    if (attackCooldown > 0 || !target.isAlive) return;
-    attackCooldown = attackCooldownMax;
-    target.takeDamage(attackDamage);
-  }
-
-  @override
-  void update(double dt) {
-    super.update(dt);
-    if (attackCooldown > 0) attackCooldown -= dt;
-  }
-
-  @override
-  void render(Canvas canvas) {
-    if (!isAlive) return;
-    canvas.drawCircle(
-      Offset(radius, radius),
-      radius,
-      Paint()..color = team == Team.blue ? Colors.blue : Colors.red,
-    );
-    const barH = 6.0;
-    final top = -12.0;
-    final w = size.x;
-    canvas.drawRect(
-      Rect.fromLTWH(0, top, w, barH),
-      Paint()..color = Colors.black54,
-    );
-    final frac = (hp / maxHp).clamp(0.0, 1.0);
-    canvas.drawRect(
-      Rect.fromLTWH(0, top, w * frac, barH),
-      Paint()..color = team == Team.blue ? Colors.cyanAccent : Colors.redAccent,
-    );
-  }
-}
-'@
-
-# ============================================================
-#  lib/game/ability.dart
-# ============================================================
-Write-File 'client_flutter/lib/game/ability.dart' @'
-class Ability {
-  final String name;
-  final double cooldown;
-  final double manaCost;
-  final String type; // 'projectile' | 'self_heal'
-  final double damage;
-  double cooldownRemaining = 0;
-
-  Ability({
-    required this.name,
-    required this.cooldown,
-    required this.manaCost,
-    required this.type,
-    this.damage = 0,
-  });
-
-  bool get isReady => cooldownRemaining <= 0;
 
   void update(double dt) {
-    if (cooldownRemaining > 0) cooldownRemaining -= dt;
-  }
-
-  void trigger() {
-    cooldownRemaining = cooldown;
+    final list = _systems[this];
+    if (list == null) return;
+    for (final s in list) s.update(this, dt);
   }
 }
-'@
 
-# ============================================================
-#  lib/game/projectile.dart
-# ============================================================
-Write-File 'client_flutter/lib/game/projectile.dart' @'
-import 'package:flame/components.dart';
-import 'package:flutter/material.dart';
-import 'moba_game.dart';
-import 'unit.dart';
+extension WorldFields on World {
+  static final Map<World, _Fields> _fields = {};
 
-class Projectile extends PositionComponent with HasGameRef<MobaGame> {
-  final Team team;
-  final Vector2 velocity;
-  final double damage;
-  final double radius = 9;
-  double age = 0;
-  final double life = 2.5;
-  bool dead = false;
-
-  Projectile({
-    required this.team,
-    required Vector2 position,
-    required this.velocity,
-    required this.damage,
-  }) : super(position: position.clone(), size: Vector2.all(radius * 2), anchor: Anchor.center);
-
-  @override
-  void update(double dt) {
-    super.update(dt);
-    if (dead) return;
-    age += dt;
-    if (age > life) {
-      dead = true;
-      return;
-    }
-    position += velocity * dt;
-    for (final u in gameRef.units) {
-      if (u.team == team || !u.isAlive) continue;
-      if (position.distanceTo(u.position) < radius + u.radius) {
-        u.takeDamage(damage);
-        dead = true;
-        return;
-      }
-    }
-  }
-
-  @override
-  void render(Canvas canvas) {
-    if (dead) return;
-    canvas.drawCircle(
-      Offset(radius, radius),
-      radius,
-      Paint()..color = team == Team.blue ? Colors.cyanAccent : Colors.orangeAccent,
-    );
-  }
+  _Fields get _f => _fields.putIfAbsent(this, () => _Fields());
+  int? get playerHeroId => _f.playerHeroId;
+  set playerHeroId(int? v) => _f.playerHeroId = v;
+  int? get enemyHeroId => _f.enemyHeroId;
+  set enemyHeroId(int? v) => _f.enemyHeroId = v;
+  int? get blueTowerId => _f.blueTowerId;
+  set blueTowerId(int? v) => _f.blueTowerId = v;
+  int? get redTowerId => _f.redTowerId;
+  set redTowerId(int? v) => _f.redTowerId = v;
+  bool get gameOver => _f.gameOver;
+  set gameOver(bool v) => _f.gameOver = v;
+  Team? get winnerTeam => _f.winnerTeam;
+  set winnerTeam(Team? v) => _f.winnerTeam = v;
 }
-'@
 
-# ============================================================
-#  lib/game/hero.dart
-# ============================================================
-Write-File 'client_flutter/lib/game/hero.dart' @'
-import 'package:flame/components.dart';
-import 'ability.dart';
-import 'game_config.dart';
-import 'moba_game.dart';
-import 'unit.dart';
-
-class Hero extends Unit {
-  Vector2? moveTarget;
-  late List<Ability> abilities;
-  double mana = 300;
-  final double maxMana = 300;
-  final double manaRegen = 12;
-  final bool isBot;
-  double _aiThinkTimer = 0;
-
-  Hero({required Team team, required Vector2 position, this.isBot = false})
-      : super(
-          team: team,
-          position: position,
-          maxHp: 900,
-          attackDamage: 55,
-          attackRange: GameConfig.heroAttackRange,
-          attackCooldownMax: GameConfig.heroAttackCooldown,
-          moveSpeed: GameConfig.heroSpeed,
-          radius: 22,
-        ) {
-    abilities = [
-      Ability(name: 'Огонь', cooldown: 4, manaCost: 50, type: 'projectile', damage: 150),
-      Ability(name: 'Хил',  cooldown: 12, manaCost: 80, type: 'self_heal', damage: 300),
-    ];
-  }
-
-  void useAbility(int index) {
-    if (index < 0 || index >= abilities.length) return;
-    final ab = abilities[index];
-    if (!ab.isReady || mana < ab.manaCost) return;
-
-    if (ab.type == 'projectile') {
-      final target = findNearestEnemyInRange(900);
-      if (target == null) return;
-      final dir = (target.position - position).normalized();
-      gameRef.spawnProjectile(this, ab, dir * 600);
-    } else if (ab.type == 'self_heal') {
-      hp = (hp + ab.damage).clamp(0.0, maxHp);
-    }
-    mana -= ab.manaCost;
-    ab.trigger();
-  }
-
-  @override
-  void update(double dt) {
-    super.update(dt);
-    if (!isAlive) return;
-
-    mana = (mana + manaRegen * dt).clamp(0.0, maxMana);
-    for (final ab in abilities) ab.update(dt);
-
-    if (isBot) {
-      _updateBot(dt);
-    } else {
-      _updatePlayer(dt);
-    }
-  }
-
-  void _updatePlayer(double dt) {
-    final target = findNearestEnemyInRange();
-    if (target != null) {
-      tryAttack(target, dt);
-      return;
-    }
-    if (moveTarget != null) {
-      final dir = moveTarget! - position;
-      if (dir.length < 6) {
-        moveTarget = null;
-      } else {
-        position += dir.normalized() * moveSpeed * dt;
-      }
-    }
-  }
-
-  void _updateBot(double dt) {
-    _aiThinkTimer += dt;
-    if (_aiThinkTimer < 0.2) return;
-    _aiThinkTimer = 0;
-
-    final priority = _findPriority();
-    if (priority == null) {
-      final enemyTower = gameRef.towerFor(team == Team.blue ? Team.red : Team.blue);
-      if (enemyTower != null && enemyTower.isAlive) {
-        _moveToward(enemyTower.position, dt, 0.9);
-      }
-      return;
-    }
-
-    final dist = position.distanceTo(priority.position);
-    if (dist <= attackRange) {
-      tryAttack(priority, dt);
-      for (int i = 0; i < abilities.length; i++) {
-        final ab = abilities[i];
-        if (!ab.isReady || mana < ab.manaCost) continue;
-        if (ab.type == 'self_heal' && hp < maxHp * 0.5) {
-          useAbility(i);
-        } else if (ab.type == 'projectile' && dist < 700) {
-          useAbility(i);
-        }
-      }
-    } else {
-      position += (priority.position - position).normalized() * moveSpeed * dt;
-    }
-  }
-
-  Unit? _findPriority() {
-    Unit? best;
-    double bestScore = double.infinity;
-    for (final u in gameRef.units) {
-      if (u.team == team || !u.isAlive) continue;
-      final d = position.distanceTo(u.position);
-      double weight = 1.0;
-      if (u is Hero) weight = 0.5;
-      if (u.runtimeType.toString() == 'Tower') weight = 2.0;
-      final score = d * weight;
-      if (score < bestScore) {
-        bestScore = score;
-        best = u;
-      }
-    }
-    return best;
-  }
-
-  void _moveToward(Vector2 target, double dt, double stopFrac) {
-    final dir = target - position;
-    if (dir.length > attackRange * stopFrac) {
-      position += dir.normalized() * moveSpeed * dt;
-    }
-  }
-
-  @override
-  void onDeath() {
-    gameRef.onHeroDeath(this);
-  }
-}
-'@
-
-# ============================================================
-#  lib/game/minion.dart
-# ============================================================
-Write-File 'client_flutter/lib/game/minion.dart' @'
-import 'package:flame/components.dart';
-import 'game_config.dart';
-import 'moba_game.dart';
-import 'unit.dart';
-
-class Minion extends Unit {
-  Minion({required Team team, required Vector2 position})
-      : super(
-          team: team,
-          position: position,
-          maxHp: 180,
-          attackDamage: 18,
-          attackRange: GameConfig.minionAttackRange,
-          attackCooldownMax: GameConfig.minionAttackCooldown,
-          moveSpeed: GameConfig.minionSpeed,
-          radius: 12,
-        );
-
-  @override
-  void update(double dt) {
-    super.update(dt);
-    if (!isAlive) return;
-
-    final target = findNearestEnemyInRange();
-    if (target != null) {
-      tryAttack(target, dt);
-      return;
-    }
-
-    final enemyTower = gameRef.towerFor(team == Team.blue ? Team.red : Team.blue);
-    if (enemyTower != null && enemyTower.isAlive) {
-      final dir = enemyTower.position - position;
-      if (dir.length > attackRange * 0.9) {
-        position += dir.normalized() * moveSpeed * dt;
-      }
-    }
-  }
-
-  @override
-  void onDeath() {
-    // Уборка произойдёт в MobaGame.update
-  }
-}
-'@
-
-# ============================================================
-#  lib/game/tower.dart
-# ============================================================
-Write-File 'client_flutter/lib/game/tower.dart' @'
-import 'package:flame/components.dart';
-import 'package:flutter/material.dart';
-import 'game_config.dart';
-import 'moba_game.dart';
-import 'unit.dart';
-
-class Tower extends Unit {
-  Tower({required Team team, required Vector2 position})
-      : super(
-          team: team,
-          position: position,
-          maxHp: 2500,
-          attackDamage: 90,
-          attackRange: GameConfig.towerAttackRange,
-          attackCooldownMax: GameConfig.towerAttackCooldown,
-          moveSpeed: 0,
-          radius: 35,
-        );
-
-  @override
-  void update(double dt) {
-    super.update(dt);
-    if (!isAlive) return;
-    final target = findNearestEnemyInRange();
-    if (target != null) tryAttack(target, dt);
-  }
-
-  @override
-  void onDeath() {
-    gameRef.onTowerDeath(this);
-  }
-
-  @override
-  void render(Canvas canvas) {
-    if (!isAlive) {
-      canvas.drawRect(
-        Rect.fromLTWH(0, 0, size.x, size.y),
-        Paint()..color = Colors.grey.shade800,
-      );
-      return;
-    }
-    canvas.drawRect(
-      Rect.fromLTWH(0, 0, size.x, size.y),
-      Paint()..color = team == Team.blue ? Colors.blue.shade800 : Colors.red.shade800,
-    );
-    super.render(canvas);
-  }
-}
-'@
-
-# ============================================================
-#  lib/game/moba_game.dart
-# ============================================================
-Write-File 'client_flutter/lib/game/moba_game.dart' @'
-import 'package:flame/components.dart';
-import 'package:flame/events.dart';
-import 'package:flame/game.dart';
-import 'package:flutter/material.dart';
-import 'ability.dart';
-import 'game_config.dart';
-import 'hero.dart';
-import 'minion.dart';
-import 'projectile.dart';
-import 'tower.dart';
-import 'unit.dart';
-
-class MobaGame extends FlameGame with TapCallbacks {
-  final List<Unit> units = [];
-  final List<Projectile> projectiles = [];
-  Hero? playerHero;
-  Hero? enemyHero;
-  Tower? blueTower;
-  Tower? redTower;
-  double _spawnTimer = 0;
-  int _waveCount = 0;
+class _Fields {
+  int? playerHeroId;
+  int? enemyHeroId;
+  int? blueTowerId;
+  int? redTowerId;
   bool gameOver = false;
-  Team? winner;
-  final Map<Hero, double> _respawnTimers = {};
-
-  @override
-  Color backgroundColor() => const Color(0xFF0F1A0F);
-
-  @override
-  Future<void> onLoad() async {
-    add(RectangleComponent(
-      size: Vector2(GameConfig.worldWidth, 160),
-      position: Vector2(0, GameConfig.laneY - 80),
-      paint: Paint()..color = const Color(0xFF2F3F1F),
-    ));
-
-    blueTower  = Tower(team: Team.blue, position: Vector2(220, GameConfig.laneY));
-    redTower   = Tower(team: Team.red,  position: Vector2(GameConfig.worldWidth - 220, GameConfig.laneY));
-    playerHero = Hero(team: Team.blue, position: Vector2(360, GameConfig.laneY));
-    enemyHero  = Hero(team: Team.red,  position: Vector2(GameConfig.worldWidth - 360, GameConfig.laneY), isBot: true);
-
-    add(blueTower!);
-    add(redTower!);
-    add(playerHero!);
-    add(enemyHero!);
-    units.addAll([blueTower!, redTower!, playerHero!, enemyHero!]);
-
-    camera.viewfinder.position = Vector2(playerHero!.position.x, GameConfig.laneY);
-    camera.viewfinder.zoom = 0.75;
-  }
-
-  Tower? towerFor(Team t) => t == Team.blue ? blueTower : redTower;
-
-  void addUnit(Unit u) {
-    units.add(u);
-    add(u);
-  }
-
-  void spawnProjectile(Hero caster, Ability ab, Vector2 velocity) {
-    final p = Projectile(
-      team: caster.team,
-      position: caster.position + velocity.normalized() * 30,
-      velocity: velocity,
-      damage: ab.damage,
-    );
-    projectiles.add(p);
-    add(p);
-  }
-
-  @override
-  void update(double dt) {
-    if (gameOver) return;
-    super.update(dt);
-
-    // Спавн крипов
-    _spawnTimer += dt;
-    if (_spawnTimer >= GameConfig.minionSpawnInterval) {
-      _spawnTimer = 0;
-      _waveCount++;
-      final idx = (_waveCount % 3) - 1;
-      addUnit(Minion(team: Team.blue, position: Vector2(320, GameConfig.laneY + idx * 30.0)));
-      addUnit(Minion(team: Team.red,  position: Vector2(GameConfig.worldWidth - 320, GameConfig.laneY + idx * 30.0)));
+  dynamic winnerTeam;
+}
+'@
+        $c = $c + $ext
+        [System.IO.File]::WriteAllText($enginePath, $c, (New-Object System.Text.UTF8Encoding $false))
+        Write-Host "  ~ engine.dart (extensions appended)" -ForegroundColor DarkGray
     }
-
-    // Респавн героев
-    final toRespawn = <Hero>[];
-    _respawnTimers.forEach((hero, t) {
-      _respawnTimers[hero] = t - dt;
-      if (_respawnTimers[hero]! <= 0) toRespawn.add(hero);
-    });
-    for (final h in toRespawn) {
-      _respawnTimers.remove(h);
-      h.hp = h.maxHp;
-      h.mana = h.maxMana;
-      h.position = Vector2(h.team == Team.blue ? 360 : GameConfig.worldWidth - 360, GameConfig.laneY);
-      h.moveTarget = null;
-    }
-
-    // Уборка мёртвых крипов
-    final deadMinions = units.where((u) => u is Minion && !u.isAlive).toList();
-    for (final m in deadMinions) {
-      units.remove(m);
-      m.removeFromParent();
-    }
-
-    // Уборка отработавших снарядов
-    final deadProjectiles = projectiles.where((p) => p.dead).toList();
-    for (final p in deadProjectiles) {
-      projectiles.remove(p);
-      p.removeFromParent();
-    }
-
-    // Камера за игроком
-    if (playerHero != null && playerHero!.isAlive) {
-      final zoom = camera.viewfinder.zoom;
-      final halfView = size.x / 2 / zoom;
-      final targetX = playerHero!.position.x.clamp(halfView, GameConfig.worldWidth - halfView);
-      camera.viewfinder.position = Vector2(targetX, GameConfig.laneY);
-    }
-  }
-
-  @override
-  void onTapDown(TapDownEvent event) {
-    if (gameOver) return;
-    final hero = playerHero;
-    if (hero == null || !hero.isAlive) return;
-    final zoom = camera.viewfinder.zoom;
-    final camPos = camera.viewfinder.position;
-    final world = Vector2(
-      camPos.x + (event.canvasPosition.x - size.x / 2) / zoom,
-      GameConfig.laneY,
-    );
-    hero.moveTarget = world;
-  }
-
-  void onHeroDeath(Hero h) {
-    _respawnTimers[h] = GameConfig.respawnDelay;
-  }
-
-  void onTowerDeath(Tower t) {
-    winner = t.team == Team.blue ? Team.red : Team.blue;
-    gameOver = true;
-  }
 }
+
+W 'client_flutter/pubspec.yaml' @'
+name: anime_moba
+description: Anime MOBA - custom ECS engine on Flutter
+publish_to: 'none'
+version: 0.4.0+1
+
+environment:
+  sdk: '>=3.0.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+flutter:
+  uses-material-design: true
 '@
 
-# ============================================================
-#  lib/screens/game_page.dart
-# ============================================================
-Write-File 'client_flutter/lib/screens/game_page.dart' @'
-import 'dart:async';
-import 'package:flame/game.dart';
-import 'package:flutter/material.dart';
-import '../game/hero.dart';
-import '../game/moba_game.dart';
-import '../game/unit.dart';
+W '.github/workflows/build.yml' @'
+name: Build Android APK
 
-class GamePage extends StatefulWidget {
-  const GamePage({super.key});
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
 
-  @override
-  State<GamePage> createState() => _GamePageState();
-}
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
 
-class _GamePageState extends State<GamePage> {
-  late final MobaGame _game;
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: zulu
+          java-version: '17'
 
-  @override
-  void initState() {
-    super.initState();
-    _game = MobaGame();
-  }
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.19.0'
+          channel: stable
 
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      body: Stack(
-        children: [
-          GameWidget<MobaGame>(game: _game),
-          _Hud(game: _game),
-        ],
-      ),
-    );
-  }
-}
+      - name: Bootstrap
+        shell: pwsh
+        run: ./bootstrap.ps1
 
-class _Hud extends StatefulWidget {
-  final MobaGame game;
-  const _Hud({required this.game});
+      - name: Build release APK
+        run: |
+          cd client_flutter
+          flutter build apk --release
 
-  @override
-  State<_Hud> createState() => _HudState();
-}
-
-class _HudState extends State<_Hud> {
-  Timer? _timer;
-
-  @override
-  void initState() {
-    super.initState();
-    _timer = Timer.periodic(const Duration(milliseconds: 100), (_) {
-      if (mounted) setState(() {});
-    });
-  }
-
-  @override
-  void dispose() {
-    _timer?.cancel();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final hero = widget.game.playerHero;
-    if (hero == null) return const SizedBox.shrink();
-
-    return Stack(
-      children: [
-        Positioned(
-          top: 16,
-          left: 16,
-          child: SafeArea(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                _bar('HP', hero.hp / hero.maxHp, Colors.red),
-                const SizedBox(height: 4),
-                _bar('MP', hero.mana / hero.maxMana, Colors.blue),
-              ],
-            ),
-          ),
-        ),
-        Positioned(
-          bottom: 24,
-          right: 24,
-          child: SafeArea(
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                for (int i = 0; i < hero.abilities.length; i++)
-                  Padding(
-                    padding: const EdgeInsets.only(left: 12),
-                    child: _abilityButton(hero, i),
-                  ),
-              ],
-            ),
-          ),
-        ),
-        if (widget.game.gameOver) _gameOverOverlay(widget.game.winner),
-      ],
-    );
-  }
-
-  Widget _bar(String label, double frac, Color color) {
-    return Row(
-      children: [
-        SizedBox(
-          width: 30,
-          child: Text(
-            label,
-            style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
-          ),
-        ),
-        Container(
-          width: 180,
-          height: 14,
-          decoration: BoxDecoration(
-            color: Colors.black54,
-            border: Border.all(color: Colors.white24),
-          ),
-          child: FractionallySizedBox(
-            alignment: Alignment.centerLeft,
-            widthFactor: frac.clamp(0.0, 1.0),
-            child: Container(color: color),
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _abilityButton(Hero hero, int i) {
-    final ab = hero.abilities[i];
-    final ready = ab.isReady && hero.mana >= ab.manaCost;
-    return GestureDetector(
-      onTap: ready ? () => hero.useAbility(i) : null,
-      child: Container(
-        width: 70,
-        height: 70,
-        decoration: BoxDecoration(
-          color: (ready ? Colors.blue.shade700 : Colors.grey.shade800).withOpacity(0.85),
-          shape: BoxShape.circle,
-          border: Border.all(color: Colors.white, width: 2),
-        ),
-        child: Center(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                ab.name,
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 11,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-              if (!ab.isReady)
-                Text(
-                  ab.cooldownRemaining.toStringAsFixed(1),
-                  style: const TextStyle(color: Colors.yellow, fontSize: 12),
-                ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _gameOverOverlay(Team? winner) {
-    return Positioned.fill(
-      child: Container(
-        color: Colors.black.withOpacity(0.65),
-        alignment: Alignment.center,
-        child: Text(
-          winner == Team.blue ? 'ПОБЕДА СИНИХ' : 'ПОБЕДА КРАСНЫХ',
-          style: const TextStyle(
-            color: Colors.white,
-            fontSize: 48,
-            fontWeight: FontWeight.bold,
-          ),
-        ),
-      ),
-    );
-  }
-}
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: AnimeMoba-APK
+          path: client_flutter/build/app/outputs/flutter-apk/app-release.apk
 '@
 
-# ============================================================
-#  core_cpp/CMakeLists.txt
-# ============================================================
-Write-File 'core_cpp/CMakeLists.txt' @'
-cmake_minimum_required(VERSION 3.10)
-project(anime_moba_core LANGUAGES CXX)
-
-set(CMAKE_CXX_STANDARD 17)
-set(CMAKE_CXX_STANDARD_REQUIRED ON)
-set(CMAKE_POSITION_INDEPENDENT_CODE ON)
-
-add_library(anime_moba_core SHARED
-    src/game_logic.cpp
-    src/network.cpp
-)
-
-if(WIN32)
-    set_target_properties(anime_moba_core PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)
-endif()
-'@
-
-# ============================================================
-#  core_cpp/src/game_logic.cpp
-# ============================================================
-Write-File 'core_cpp/src/game_logic.cpp' @'
-#include <cstdint>
-#include <cmath>
-
-extern "C" {
-
-// Классическая формула снижения урона от брони (как в Dota)
-int32_t calculate_damage(int32_t base_damage, int32_t armor) {
-    const double k = 0.06;
-    const double a = static_cast<double>(armor);
-    const double reduction = (a * k) / (1.0 + k * std::fabs(a));
-    const double result = static_cast<double>(base_damage) * (1.0 - reduction);
-    return static_cast<int32_t>(result);
+if ($hasFlutter) {
+    Write-Host "Running flutter pub get..." -ForegroundColor Green
+    Push-Location client_flutter
+    flutter pub get 2>&1 | Out-Null
+    Pop-Location
 }
-
-// Заглушка для будущего переноса игрового тика в C++
-void init_game() {
-    // TODO: перенос детерминированной логики сюда, когда дойдём до сети
-}
-
-}
-'@
-
-# ============================================================
-#  core_cpp/src/network.cpp
-# ============================================================
-Write-File 'core_cpp/src/network.cpp' @'
-#include <cstdint>
-
-extern "C" {
-
-// Заглушка: сюда позже переедет сетевой слой (сервер + клиентский prediction)
-void network_tick(double dt) {
-    (void)dt;
-}
-
-}
-'@
-
-# ============================================================
-#  README.md
-# ============================================================
-Write-File 'README.md' @'
-# Anime MOBA — MVP
-
-Каркас мобильной MOBA на Flutter + Flame. Включает: героя под управлением игрока,
-бота-противника, крипов, две башни, два скилла с кулдаунами, ману, респавн и
-экран победы.
-
-## Запуск
-
-    cd client_flutter
-    flutter pub get
-    flutter run
-
-## Управление
-
-- **Тап по экрану** — герой идёт в точку (по линии).
-- Автоатака ближайшего врага в радиусе.
-- **Кнопки скиллов** внизу справа:
-  - «Огонь» — снаряд в ближайшего врага (КД 4с, 50 маны).
-  - «Хил»  — восстановление 300 HP (КД 12с, 80 маны).
-
-## Что дальше (roadmap)
-
-1. Золото и уровни за убийства.
-2. Магазин предметов и сборки.
-3. 3 линии + джунгли + река.
-4. Сетевой мультиплеер (сервер на Go/Node/C++).
-5. Спрайты и звук (заменить кружки на чиби-персонажей).
-
-## Архитектура
-
-- `client_flutter/` — клиент (Flutter + Flame). Игровая логика пока на Dart.
-- `core_cpp/` — C++ ядро с формулой урона. Подключается через FFI на фазе
-  сетевой игры, когда понадобится детерминированный тик на сервере и клиенте.
-'@
-
-# 4. Зависимости
-Write-Host "Устанавливаю зависимости (flutter pub get)..." -ForegroundColor Green
-Push-Location $clientDir
-flutter pub get | Out-Null
-Pop-Location
 
 Write-Host ""
-Write-Host "ГОТОВО." -ForegroundColor Green
-Write-Host "Запуск:" -ForegroundColor Cyan
-Write-Host "  cd $clientDir" -ForegroundColor White
-Write-Host "  flutter run" -ForegroundColor White
+Write-Host "DONE." -ForegroundColor Green
+Write-Host ""
+Write-Host "Commit and push:" -ForegroundColor Cyan
+Write-Host "  git add -A"
+Write-Host "  git commit -m 'Custom ECS engine, rebuild MOBA on it'"
+Write-Host "  git push"
+Write-Host ""
+if (-not $hasFlutter) {
+    Write-Host "Flutter not in PATH - CI will build. Push and watch Actions." -ForegroundColor Yellow
+}
