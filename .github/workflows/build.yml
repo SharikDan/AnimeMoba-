@@ -1,47 +1,35 @@
-name: Build Anime MOBA (Android Only)
-
+name: Build Android APK
 on:
   push:
-    branches: [ "main" ]
-
+    branches: [main, master]
+  workflow_dispatch:
 jobs:
-  build-android:
+  build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      
-      - name: Setup Java 11
-        uses: actions/setup-java@v3
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
         with:
-          distribution: 'zulu'
-          java-version: '11'
-          
-      - name: Setup Flutter 3.7.12
+          distribution: zulu
+          java-version: '17'
+      - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:
           flutter-version: '3.7.12'
-          channel: 'stable'
-          
-      - name: Setup Android NDK
-        uses: nttld/setup-ndk@v1
-        with:
-          ndk-version: r25b
-          
-      - name: Prepare Flutter Project
+          channel: stable
+      - name: Bootstrap project (Phase 1)
+        shell: pwsh
+        run: ./bootstrap.ps1
+      - name: Apply Phase 2 (gold, XP, levels)
+        shell: pwsh
+        run: ./apply-phase2.ps1
+      - name: Build release APK
         run: |
           cd client_flutter
-          rm -rf android
-          flutter create . --platforms=android
-          sed -i 's/minSdkVersion flutter.minSdkVersion/minSdkVersion 21/g' android/app/build.gradle
-          
-      - name: Install Dependencies
-        run: cd client_flutter && flutter pub get
-        
-      - name: Build Android APK
-        run: cd client_flutter && flutter build apk --release
-        
-      - name: Upload Android Artifact
+          flutter build apk --release
+      - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: AnimeMoba-Android-Universal
+          name: AnimeMoba-APK
           path: client_flutter/build/app/outputs/flutter-apk/app-release.apk
