@@ -8,6 +8,7 @@ import '../game/config.dart';
 import '../game/painter.dart';
 import '../game/scene.dart';
 import '../game/shop.dart';
+import '../game/minimap.dart';
 
 class GamePage extends StatefulWidget {
   const GamePage({super.key});
@@ -380,6 +381,7 @@ class _Hud extends StatelessWidget {
             ),
           )),
         ),
+      Positioned(top: 16, left: 0, right: 0, child: Center(child: SafeArea(child: Minimap(world: world, camera: camera)))),
       if (world.gameOver)
         Positioned.fill(child: Container(
           color: Colors.black.withOpacity(0.65),
