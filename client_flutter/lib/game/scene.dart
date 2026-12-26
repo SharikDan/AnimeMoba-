@@ -16,12 +16,13 @@ void setupBattle(World world) {
   world.addSystem(DeathSystem());
   world.addSystem(RespawnSystem());
 
-  for (int lane = 0; lane < GameConfig.laneYs.length; lane++) {
-    final y = GameConfig.laneYs[lane];
-    createTower(world, Team.blue, Offset(GameConfig.blueTowerX, y), lane);
-    createTower(world, Team.red, Offset(GameConfig.redTowerX, y), lane);
+  for (final t in GameConfig.towers) {
+    createTower(world, t.team, t.pos, t.lane);
   }
 
-  world.playerHeroId = createHero(world, Team.blue, Offset(GameConfig.blueSpawnX, GameConfig.laneY), false);
-  world.enemyHeroId  = createHero(world, Team.red,  Offset(GameConfig.redSpawnX, GameConfig.laneY), true);
+  createNexus(world, Team.blue, GameConfig.blueBase);
+  createNexus(world, Team.red, GameConfig.redBase);
+
+  world.playerHeroId = createHero(world, Team.blue, GameConfig.blueSpawn, false);
+  world.enemyHeroId  = createHero(world, Team.red,  GameConfig.redSpawn, true);
 }

@@ -128,25 +128,85 @@ bool circleOverlap(Offset a, double ra, Offset b, double rb) {
 '@
 
     W 'client_flutter/lib/game/config.dart' @'
+import 'dart:ui';
+import '../engine.dart';
+
+class TowerSpawn {
+  final Team team;
+  final Offset pos;
+  final int lane;
+  const TowerSpawn(this.team, this.pos, this.lane);
+}
+
 class GameConfig {
   static const double worldWidth = 3200;
   static const double worldHeight = 3200;
-  static const double laneY = 1600;
-  static const double laneHeight = 140;
-  static const List<double> laneYs = [400, 1600, 2800];
+
+  static const double laneHeight = 130;
+  static const double riverHalfWidth = 120;
+
+  static const Offset blueBase = Offset(260, 2940);
+  static const Offset redBase = Offset(2940, 260);
+  static const Offset blueSpawn = Offset(420, 2780);
+  static const Offset redSpawn = Offset(2780, 420);
+
+  static const List<List<Offset>> lanePaths = [
+    [
+      Offset(380, 2820),
+      Offset(280, 2100),
+      Offset(280, 1050),
+      Offset(320, 320),
+      Offset(1100, 280),
+      Offset(2100, 280),
+      Offset(2820, 380),
+    ],
+    [
+      Offset(380, 2820),
+      Offset(900, 2300),
+      Offset(1600, 1600),
+      Offset(2300, 900),
+      Offset(2820, 380),
+    ],
+    [
+      Offset(380, 2820),
+      Offset(950, 2920),
+      Offset(2100, 2920),
+      Offset(2880, 2880),
+      Offset(2920, 2100),
+      Offset(2920, 1050),
+      Offset(2820, 380),
+    ],
+  ];
+
+  static const List<TowerSpawn> towers = [
+    TowerSpawn(Team.blue, Offset(280, 1950), 0),
+    TowerSpawn(Team.blue, Offset(280, 1000), 0),
+    TowerSpawn(Team.red, Offset(1200, 280), 0),
+    TowerSpawn(Team.red, Offset(2200, 280), 0),
+
+    TowerSpawn(Team.blue, Offset(860, 2340), 1),
+    TowerSpawn(Team.blue, Offset(1220, 1980), 1),
+    TowerSpawn(Team.red, Offset(1980, 1220), 1),
+    TowerSpawn(Team.red, Offset(2340, 860), 1),
+
+    TowerSpawn(Team.blue, Offset(900, 2920), 2),
+    TowerSpawn(Team.blue, Offset(1750, 2920), 2),
+    TowerSpawn(Team.red, Offset(2920, 1950), 2),
+    TowerSpawn(Team.red, Offset(2920, 1000), 2),
+  ];
 
   static const double minionSpawnInterval = 7.0;
-  static const double minionSpeed = 55;
+  static const double minionSpeed = 68;
   static const double minionHp = 180;
   static const double minionDamage = 18;
-  static const double minionAttackRange = 45;
-  static const double minionAttackCooldown = 1.2;
+  static const double minionAttackRange = 50;
+  static const double minionAttackCooldown = 1.1;
   static const double minionRadius = 12;
 
-  static const double heroSpeed = 150;
+  static const double heroSpeed = 165;
   static const double heroHp = 900;
   static const double heroDamage = 55;
-  static const double heroAttackRange = 130;
+  static const double heroAttackRange = 135;
   static const double heroAttackCooldown = 0.9;
   static const double heroRadius = 22;
   static const double heroMana = 300;
@@ -156,7 +216,13 @@ class GameConfig {
   static const double towerDamage = 90;
   static const double towerAttackRange = 230;
   static const double towerAttackCooldown = 1.0;
-  static const double towerRadius = 35;
+  static const double towerRadius = 32;
+
+  static const double nexusHp = 4500;
+  static const double nexusDamage = 120;
+  static const double nexusAttackRange = 260;
+  static const double nexusAttackCooldown = 1.0;
+  static const double nexusRadius = 50;
 
   static const double respawnDelay = 5.0;
 
@@ -166,6 +232,8 @@ class GameConfig {
   static const int towerXp = 200;
   static const int heroKillGold = 200;
   static const int heroKillXp = 150;
+  static const int nexusGold = 500;
+  static const int nexusXp = 300;
 
   static const int maxLevel = 18;
   static const int xpBase = 100;
@@ -174,15 +242,6 @@ class GameConfig {
   static const double damagePerLevel = 6;
   static const double manaPerLevel = 30;
   static const double xpRadius = 700;
-
-  static const double blueTowerX = 220;
-  static const double redTowerX = worldWidth - 220;
-  static const double blueBaseX = 200;
-  static const double redBaseX = worldWidth - 200;
-  static const double blueSpawnX = 360;
-  static const double redSpawnX = worldWidth - 360;
-  static const double blueMinionX = 320;
-  static const double redMinionX = worldWidth - 320;
 
   static int xpForLevel(int level) => xpBase + (level - 1) * xpGrowth;
 }
@@ -235,6 +294,7 @@ class Renderable {
 
 class MinionTag { const MinionTag(); }
 class TowerTag { const TowerTag(); }
+class NexusTag { const NexusTag(); }
 
 class HeroTag {
   final bool isBot;
@@ -293,7 +353,8 @@ class Abilities {
 
 class Lane {
   final int index;
-  Lane(this.index);
+  int wpIndex;
+  Lane(this.index, [this.wpIndex = 0]);
 }
 
 class Inventory {
@@ -338,7 +399,7 @@ int createMinion(World world, Team team, Offset pos, int laneIndex) {
   world.add(id, Renderable(radius: GameConfig.minionRadius, color: team == Team.blue ? const Color(0xFF4488FF) : const Color(0xFFFF4444)));
   world.add(id, MinionTag());
   world.add(id, MoveTarget());
-  world.add(id, Lane(laneIndex));
+  world.add(id, Lane(laneIndex, 1));
   return id;
 }
 
@@ -349,9 +410,21 @@ int createTower(World world, Team team, Offset pos, int laneIndex) {
   world.add(id, Health(max: GameConfig.towerHp));
   world.add(id, Attack(damage: GameConfig.towerDamage, range: GameConfig.towerAttackRange, cooldownMax: GameConfig.towerAttackCooldown));
   world.add(id, MoveSpeed(0));
-  world.add(id, Renderable(radius: GameConfig.towerRadius, color: team == Team.blue ? const Color(0xFF0000AA) : const Color(0xFFAA0000), isSquare: true));
+  world.add(id, Renderable(radius: GameConfig.towerRadius, color: team == Team.blue ? const Color(0xFF2266FF) : const Color(0xFFFF3333), isSquare: true));
   world.add(id, TowerTag());
-  world.add(id, Lane(laneIndex));
+  world.add(id, Lane(laneIndex, 0));
+  return id;
+}
+
+int createNexus(World world, Team team, Offset pos) {
+  final id = world.create();
+  world.add(id, Position(pos));
+  world.add(id, TeamComp(team));
+  world.add(id, Health(max: GameConfig.nexusHp));
+  world.add(id, Attack(damage: GameConfig.nexusDamage, range: GameConfig.nexusAttackRange, cooldownMax: GameConfig.nexusAttackCooldown));
+  world.add(id, MoveSpeed(0));
+  world.add(id, Renderable(radius: GameConfig.nexusRadius, color: team == Team.blue ? const Color(0xFF66AAFF) : const Color(0xFFFF6666)));
+  world.add(id, NexusTag());
   return id;
 }
 '@
@@ -434,10 +507,14 @@ class SpawnSystem extends System {
     _timer = 0;
     _wave++;
     final idx = (_wave % 3) - 1;
-    for (int lane = 0; lane < GameConfig.laneYs.length; lane++) {
-      final y = GameConfig.laneYs[lane] + idx * 30.0;
-      createMinion(world, Team.blue, Offset(GameConfig.blueMinionX, y), lane);
-      createMinion(world, Team.red, Offset(GameConfig.redMinionX, y), lane);
+    final off = Offset(idx * 24.0, idx * 24.0);
+
+    for (int lane = 0; lane < GameConfig.lanePaths.length; lane++) {
+      final path = GameConfig.lanePaths[lane];
+      final start = path.first;
+      final end = path.last;
+      createMinion(world, Team.blue, start + off, lane);
+      createMinion(world, Team.red, end - off, lane);
     }
   }
 }
@@ -465,13 +542,14 @@ class AISystem extends System {
         final d = (world.get<Position>(t)!.value - pos).distance;
         double weight = 1.0;
         if (world.has<HeroTag>(t)) weight = 0.5;
-        if (world.has<TowerTag>(t)) weight = 2.0;
+        if (world.has<TowerTag>(t)) weight = 1.6;
+        if (world.has<NexusTag>(t)) weight = 1.4;
         final score = d * weight;
         if (score < bestScore) { bestScore = score; targetId = t; }
       }
 
       if (targetId == null) {
-        for (final t in world.query([TowerTag, TeamComp, Position])) {
+        for (final t in world.query([NexusTag, TeamComp, Position])) {
           if (world.get<TeamComp>(t)!.team != team) {
             world.get<MoveTarget>(id)!.value = world.get<Position>(t)!.value;
             break;
@@ -524,7 +602,6 @@ class MinionSystem extends System {
       final pos = world.get<Position>(id)!.value;
       final team = world.get<TeamComp>(id)!.team;
       final atkRange = world.get<Attack>(id)!.range;
-      final lane = world.get<Lane>(id)!.index;
 
       bool hasTargetInRange = false;
       for (final t in world.query([Position, TeamComp, Health])) {
@@ -541,18 +618,37 @@ class MinionSystem extends System {
         continue;
       }
 
-      int? enemyTowerId;
-      for (final e in world.query([TowerTag, TeamComp, Position, Lane])) {
-        if (world.get<TeamComp>(e)!.team != team && world.get<Lane>(e)!.index == lane) {
-          enemyTowerId = e;
+      final lane = world.get<Lane>(id)!;
+      final path = GameConfig.lanePaths[lane.index];
+      final isBlue = team == Team.blue;
+      final maxWp = path.length - 1;
+
+      if (lane.wpIndex <= maxWp) {
+        final targetIndex = isBlue ? lane.wpIndex : (maxWp - lane.wpIndex);
+        if (targetIndex >= 0 && targetIndex < path.length) {
+          final targetPos = path[targetIndex];
+          final dist = (targetPos - pos).distance;
+          if (dist < 48 && lane.wpIndex < maxWp) {
+            lane.wpIndex++;
+            world.get<MoveTarget>(id)!.value = pos;
+            continue;
+          }
+          if (dist >= 48) {
+            world.get<MoveTarget>(id)!.value = targetPos;
+            continue;
+          }
+        }
+      }
+
+      int? enemyNexus;
+      for (final e in world.query([NexusTag, TeamComp, Position, Health])) {
+        if (world.get<TeamComp>(e)!.team != team && world.get<Health>(e)!.isAlive) {
+          enemyNexus = e;
           break;
         }
       }
-      if (enemyTowerId != null) {
-        world.get<MoveTarget>(id)!.value = world.get<Position>(enemyTowerId)!.value;
-      } else {
-        final targetX = team == Team.blue ? GameConfig.redBaseX : GameConfig.blueBaseX;
-        world.get<MoveTarget>(id)!.value = Offset(targetX, GameConfig.laneYs[lane]);
+      if (enemyNexus != null) {
+        world.get<MoveTarget>(id)!.value = world.get<Position>(enemyNexus)!.value;
       }
     }
   }
@@ -675,31 +771,20 @@ class DeathSystem extends System {
 
       if (world.has<HeroTag>(id)) {
         world.add(id, DeadTag(GameConfig.respawnDelay));
-      } else if (world.has<TowerTag>(id)) {
+      } else if (world.has<NexusTag>(id)) {
         final team = world.get<TeamComp>(id)!.team;
+        world.winnerTeam = team == Team.blue ? Team.red : Team.blue;
+        world.gameOver = true;
+      } else if (world.has<TowerTag>(id)) {
         world.destroy(id);
-        _checkVictory(world, team);
       } else {
         world.destroy(id);
       }
     }
   }
 
-  void _checkVictory(World world, Team deadTeam) {
-    if (world.gameOver) return;
-    int remaining = 0;
-    for (final e in world.query([TowerTag, TeamComp, Health])) {
-      if (world.get<TeamComp>(e)!.team == deadTeam && world.get<Health>(e)!.isAlive) {
-        remaining++;
-      }
-    }
-    if (remaining == 0) {
-      world.winnerTeam = deadTeam == Team.blue ? Team.red : Team.blue;
-      world.gameOver = true;
-    }
-  }
-
   int _goldValue(World w, int id) {
+    if (w.has<NexusTag>(id)) return GameConfig.nexusGold;
     if (w.has<HeroTag>(id)) return GameConfig.heroKillGold;
     if (w.has<TowerTag>(id)) return GameConfig.towerGold;
     if (w.has<MinionTag>(id)) return GameConfig.minionGold;
@@ -707,6 +792,7 @@ class DeathSystem extends System {
   }
 
   int _xpValue(World w, int id) {
+    if (w.has<NexusTag>(id)) return GameConfig.nexusXp;
     if (w.has<HeroTag>(id)) return GameConfig.heroKillXp;
     if (w.has<TowerTag>(id)) return GameConfig.towerXp;
     if (w.has<MinionTag>(id)) return GameConfig.minionXp;
@@ -747,7 +833,7 @@ class RespawnSystem extends System {
       final team = world.get<TeamComp>(id)!.team;
       final pos = world.get<Position>(id);
       if (pos != null) {
-        pos.value = Offset(team == Team.blue ? GameConfig.blueSpawnX : GameConfig.redSpawnX, GameConfig.laneY);
+        pos.value = team == Team.blue ? GameConfig.blueSpawn : GameConfig.redSpawn;
       }
       world.get<MoveTarget>(id)?.value = null;
     }
@@ -774,14 +860,15 @@ void setupBattle(World world) {
   world.addSystem(DeathSystem());
   world.addSystem(RespawnSystem());
 
-  for (int lane = 0; lane < GameConfig.laneYs.length; lane++) {
-    final y = GameConfig.laneYs[lane];
-    createTower(world, Team.blue, Offset(GameConfig.blueTowerX, y), lane);
-    createTower(world, Team.red, Offset(GameConfig.redTowerX, y), lane);
+  for (final t in GameConfig.towers) {
+    createTower(world, t.team, t.pos, t.lane);
   }
 
-  world.playerHeroId = createHero(world, Team.blue, Offset(GameConfig.blueSpawnX, GameConfig.laneY), false);
-  world.enemyHeroId  = createHero(world, Team.red,  Offset(GameConfig.redSpawnX, GameConfig.laneY), true);
+  createNexus(world, Team.blue, GameConfig.blueBase);
+  createNexus(world, Team.red, GameConfig.redBase);
+
+  world.playerHeroId = createHero(world, Team.blue, GameConfig.blueSpawn, false);
+  world.enemyHeroId  = createHero(world, Team.red,  GameConfig.redSpawn, true);
 }
 '@
 
@@ -799,7 +886,52 @@ class WorldPainter extends CustomPainter {
   WorldPainter({required this.world, required this.camera, required Listenable repaint}) : super(repaint: repaint);
 
   static final List<Offset> _trees = _genTrees();
-  static final List<double> _treeRadii = _genTreeRadii();
+  static final List<double> _treeRadii = _genRadii(_trees.length, 11, 9, 777);
+  static final List<Offset> _rocks = _genRocks();
+  static final List<double> _rockRadii = _genRadii(_rocks.length, 24, 16, 888);
+
+  static bool _inLaneOrBaseOrRiver(Offset p) {
+    if (p.dx < 120 || p.dx > 3080 || p.dy < 120 || p.dy > 3080) return true;
+    for (final path in GameConfig.lanePaths) {
+      for (int i = 0; i < path.length - 1; i++) {
+        if (_distToSeg(p, path[i], path[i + 1]) < 95) return true;
+      }
+    }
+    if (_distToRiver(p) < 175) return true;
+    if ((p - GameConfig.blueBase).distance < 250) return true;
+    if ((p - GameConfig.redBase).distance < 250) return true;
+    return false;
+  }
+
+  static double _distToSeg(Offset p, Offset a, Offset b) {
+    final ab = b - a;
+    final ap = p - a;
+    final len2 = ab.dx * ab.dx + ab.dy * ab.dy;
+    if (len2 == 0) return (p - a).distance;
+    double t = (ap.dx * ab.dx + ap.dy * ab.dy) / len2;
+    t = t.clamp(0.0, 1.0);
+    final proj = a + ab * t;
+    return (p - proj).distance;
+  }
+
+  static double _distToRiver(Offset p) {
+    const p0 = Offset(600, 500);
+    const p1 = Offset(1600, 1600);
+    const p2 = Offset(2600, 2700);
+    double best = double.infinity;
+    Offset prev = p0;
+    for (int i = 1; i <= 24; i++) {
+      final t = i / 24.0;
+      final inv = 1 - t;
+      final x = inv * inv * p0.dx + 2 * inv * t * p1.dx + t * t * p2.dx;
+      final y = inv * inv * p0.dy + 2 * inv * t * p1.dy + t * t * p2.dy;
+      final cur = Offset(x, y);
+      final d = _distToSeg(p, prev, cur);
+      if (d < best) best = d;
+      prev = cur;
+    }
+    return best;
+  }
 
   static List<Offset> _genTrees() {
     final list = <Offset>[];
@@ -808,73 +940,181 @@ class WorldPainter extends CustomPainter {
       seed = (seed * 1103515245 + 12345) & 0x7fffffff;
       return seed;
     }
-    for (int i = 0; i < 420; i++) {
-      final x = (next() % 3200).toDouble();
-      final y = (next() % 3200).toDouble();
-      bool inLane = false;
-      for (final ly in GameConfig.laneYs) {
-        if ((y - ly).abs() < GameConfig.laneHeight / 2 + 40) { inLane = true; break; }
+    int tries = 0;
+    while (list.length < 380 && tries < 3000) {
+      tries++;
+      final x = 140.0 + (next() % 2920);
+      final y = 140.0 + (next() % 2920);
+      final p = Offset(x, y);
+      if (_inLaneOrBaseOrRiver(p)) continue;
+      bool tooClose = false;
+      for (final q in list) {
+        if ((q - p).distance < 36) { tooClose = true; break; }
       }
-      if (inLane) continue;
-      if (x < 260 || x > 2940) continue;
-      list.add(Offset(x, y));
+      if (tooClose) continue;
+      list.add(p);
     }
     return list;
   }
 
-  static List<double> _genTreeRadii() {
-    final list = <double>[];
+  static List<Offset> _genRocks() {
+    final list = <Offset>[];
     int seed = 54321;
     int next() {
       seed = (seed * 1103515245 + 12345) & 0x7fffffff;
       return seed;
     }
-    for (int i = 0; i < _trees.length; i++) {
-      list.add(10 + (next() % 9).toDouble());
+    int tries = 0;
+    while (list.length < 36 && tries < 2000) {
+      tries++;
+      final x = 180.0 + (next() % 2840);
+      final y = 180.0 + (next() % 2840);
+      final p = Offset(x, y);
+      if (_inLaneOrBaseOrRiver(p)) continue;
+      if (_distToRiver(p) < 210) continue;
+      bool tooClose = false;
+      for (final q in list) {
+        if ((q - p).distance < 130) { tooClose = true; break; }
+      }
+      if (tooClose) continue;
+      list.add(p);
     }
     return list;
+  }
+
+  static List<double> _genRadii(int count, double minR, double span, int seedInit) {
+    final list = <double>[];
+    int seed = seedInit;
+    int next() {
+      seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+      return seed;
+    }
+    for (int i = 0; i < count; i++) {
+      list.add(minR + (next() % (span * 100)) / 100.0);
+    }
+    return list;
+  }
+
+  Path _polyPath(List<Offset> pts) {
+    final path = Path();
+    path.moveTo(pts[0].dx, pts[0].dy);
+    for (int i = 1; i < pts.length; i++) {
+      path.lineTo(pts[i].dx, pts[i].dy);
+    }
+    return path;
   }
 
   @override
   void paint(Canvas canvas, Size size) {
     camera.viewport = size;
 
-    final bg = Paint()..color = const Color(0xFF142016);
-    canvas.drawRect(Rect.fromLTWH(0, 0, size.width, size.height), bg);
+    canvas.drawRect(Rect.fromLTWH(0, 0, size.width, size.height), Paint()..color = const Color(0xFF071116));
 
     camera.apply(canvas);
 
-    // Jungle trees
-    final treeDark = Paint()..color = const Color(0xFF0E1C12);
-    final treeLight = Paint()..color = const Color(0xFF1D3622);
-    for (int i = 0; i < _trees.length; i++) {
-      final p = _trees[i];
-      final r = _treeRadii[i];
-      canvas.drawCircle(p, r + 3, treeDark);
-      canvas.drawCircle(p, r, treeLight);
+    final outerRect = RRect.fromRectAndRadius(const Rect.fromLTWH(40, 40, 3120, 3120), const Radius.circular(150));
+    canvas.drawRRect(outerRect, Paint()..color = const Color(0xFF1A2B2E));
+    canvas.drawRRect(outerRect, Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 12
+      ..color = const Color(0xFF314A4F));
+
+    final innerRect = RRect.fromRectAndRadius(const Rect.fromLTWH(90, 90, 3020, 3020), const Radius.circular(120));
+    canvas.drawRRect(innerRect, Paint()..color = const Color(0xFF1B3824));
+
+    final grassPatch = Paint()..color = const Color(0xFF234A2B).withOpacity(0.55);
+    canvas.drawCircle(const Offset(900, 900), 520, grassPatch);
+    canvas.drawCircle(const Offset(2300, 900), 520, grassPatch);
+    canvas.drawCircle(const Offset(900, 2300), 520, grassPatch);
+    canvas.drawCircle(const Offset(2300, 2300), 520, grassPatch);
+
+    // River (perpendicular diagonal)
+    final riverPath = Path()
+      ..moveTo(600, 500)
+      ..quadraticBezierTo(1600, 1600, 2600, 2700);
+    canvas.drawPath(riverPath, Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 230
+      ..strokeCap = StrokeCap.round
+      ..color = const Color(0xFF0E232C));
+    canvas.drawPath(riverPath, Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 170
+      ..strokeCap = StrokeCap.round
+      ..color = const Color(0xFF154A5E));
+    canvas.drawPath(riverPath, Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 85
+      ..strokeCap = StrokeCap.round
+      ..color = const Color(0xFF1E6B86).withOpacity(0.65));
+
+    final pitPaint = Paint()..color = const Color(0xFF123747);
+    final pitRim = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 4
+      ..color = const Color(0xFF2C6E85);
+    canvas.drawCircle(const Offset(1100, 1050), 95, pitPaint);
+    canvas.drawCircle(const Offset(1100, 1050), 95, pitRim);
+    canvas.drawCircle(const Offset(2100, 2150), 95, pitPaint);
+    canvas.drawCircle(const Offset(2100, 2150), 95, pitRim);
+
+    // Rocks / cliffs
+    for (int i = 0; i < _rocks.length; i++) {
+      final p = _rocks[i];
+      final r = _rockRadii[i];
+      canvas.drawCircle(p + const Offset(0, 6), r + 6, Paint()..color = const Color(0xFF101B1E));
+      canvas.drawCircle(p, r, Paint()..color = const Color(0xFF2A3B40));
+      canvas.drawCircle(p - Offset(r * 0.25, r * 0.3), r * 0.6, Paint()..color = const Color(0xFF3D555C));
     }
 
     // Lanes
-    final laneOuter = Paint()..color = const Color(0xFF2B3A1F);
-    final laneInner = Paint()..color = const Color(0xFF56643F);
-    for (final y in GameConfig.laneYs) {
-      canvas.drawRect(
-        Rect.fromLTWH(-10000, y - GameConfig.laneHeight / 2 - 10, GameConfig.worldWidth + 20000, GameConfig.laneHeight + 20),
-        laneOuter,
-      );
-      canvas.drawRect(
-        Rect.fromLTWH(-10000, y - GameConfig.laneHeight / 2, GameConfig.worldWidth + 20000, GameConfig.laneHeight),
-        laneInner,
-      );
+    final laneOuter = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 150
+      ..strokeJoin = StrokeJoin.round
+      ..strokeCap = StrokeCap.round
+      ..color = const Color(0xFF2A3720);
+    final laneMid = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 112
+      ..strokeJoin = StrokeJoin.round
+      ..strokeCap = StrokeCap.round
+      ..color = const Color(0xFF5F624D);
+    final laneInner = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 86
+      ..strokeJoin = StrokeJoin.round
+      ..strokeCap = StrokeCap.round
+      ..color = const Color(0xFF7B7E67);
+
+    for (final pts in GameConfig.lanePaths) {
+      final path = _polyPath(pts);
+      canvas.drawPath(path, laneOuter);
+      canvas.drawPath(path, laneMid);
+      canvas.drawPath(path, laneInner);
     }
 
     // Bases
-    _drawBase(canvas, Team.blue);
-    _drawBase(canvas, Team.red);
+    _drawBase(canvas, Team.blue, GameConfig.blueBase);
+    _drawBase(canvas, Team.red, GameConfig.redBase);
+
+    // Trees
+    final treeShadow = Paint()..color = const Color(0xFF0B1A10);
+    final treeDark = Paint()..color = const Color(0xFF16361E);
+    final treeLight = Paint()..color = const Color(0xFF255A32);
+    for (int i = 0; i < _trees.length; i++) {
+      final p = _trees[i];
+      final r = _treeRadii[i];
+      canvas.drawCircle(p + const Offset(0, 4), r + 2, treeShadow);
+      canvas.drawCircle(p, r, treeDark);
+      canvas.drawCircle(p - Offset(r * 0.28, r * 0.32), r * 0.62, treeLight);
+    }
 
     // Units
     final paint = Paint()..style = PaintingStyle.fill;
-    final stroke = Paint()..style = PaintingStyle.stroke..strokeWidth = 2.5;
+    final stroke = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2.5;
 
     for (final id in world.query([Position, Renderable])) {
       if (world.has<DeadTag>(id)) continue;
@@ -884,29 +1124,75 @@ class WorldPainter extends CustomPainter {
       final pos = world.get<Position>(id)!.value;
       final rend = world.get<Renderable>(id)!;
       final isHero = world.has<HeroTag>(id);
+      final isTower = world.has<TowerTag>(id);
+      final isNexus = world.has<NexusTag>(id);
       final isProj = world.has<ProjectileTag>(id);
       final teamComp = world.get<TeamComp>(id);
 
       canvas.save();
       canvas.translate(pos.dx, pos.dy);
 
-      paint.color = rend.color;
-      if (rend.isSquare) {
-        final r = Rect.fromCircle(center: Offset.zero, radius: rend.radius);
-        canvas.drawRect(r, paint);
-        stroke.color = Colors.white.withOpacity(0.85);
-        canvas.drawRect(r, stroke);
-        paint.color = Colors.black.withOpacity(0.25);
-        canvas.drawRect(Rect.fromCircle(center: Offset.zero, radius: rend.radius * 0.45), paint);
-      } else {
+      if (isProj) {
+        paint.color = rend.color.withOpacity(0.35);
+        canvas.drawCircle(Offset.zero, rend.radius * 2.0, paint);
+        paint.color = rend.color;
         canvas.drawCircle(Offset.zero, rend.radius, paint);
-        if (isHero) {
-          stroke.color = id == world.playerHeroId ? Colors.white : const Color(0xFFFFD54F);
-          canvas.drawCircle(Offset.zero, rend.radius, stroke);
-        }
+        canvas.drawCircle(Offset.zero, rend.radius * 0.5, Paint()..color = Colors.white);
+        canvas.restore();
+        continue;
       }
 
-      if (h != null && !isProj) {
+      if (isNexus) {
+        final c = teamComp!.team == Team.blue ? const Color(0xFF5CA8FF) : const Color(0xFFFF5C5C);
+        canvas.drawCircle(Offset.zero, rend.radius * 1.5, Paint()..color = c.withOpacity(0.25));
+        canvas.drawCircle(Offset.zero, rend.radius, Paint()..color = c.withOpacity(0.9));
+        final diamond = Path()
+          ..moveTo(0, -rend.radius * 0.7)
+          ..lineTo(rend.radius * 0.5, 0)
+          ..lineTo(0, rend.radius * 0.7)
+          ..lineTo(-rend.radius * 0.5, 0)
+          ..close();
+        canvas.drawPath(diamond, Paint()..color = Colors.white.withOpacity(0.85));
+        canvas.drawCircle(Offset.zero, rend.radius, stroke..color = Colors.white);
+        _drawBar(canvas, paint, rend.radius, h!, c);
+        canvas.restore();
+        continue;
+      }
+
+      if (isTower) {
+        final c = teamComp!.team == Team.blue ? const Color(0xFF2E6BFF) : const Color(0xFFFF3B3B);
+        canvas.drawCircle(Offset.zero, rend.radius * 1.35, Paint()..color = c.withOpacity(0.22));
+        final body = Path()..addPolygon([
+          Offset(0, -rend.radius),
+          Offset(rend.radius * 0.85, -rend.radius * 0.35),
+          Offset(rend.radius * 0.85, rend.radius * 0.35),
+          Offset(0, rend.radius),
+          Offset(-rend.radius * 0.85, rend.radius * 0.35),
+          Offset(-rend.radius * 0.85, -rend.radius * 0.35),
+        ], true);
+        canvas.drawPath(body, Paint()..color = c.withOpacity(0.85));
+        canvas.drawPath(body, stroke..color = Colors.white.withOpacity(0.85));
+        canvas.drawCircle(Offset.zero, rend.radius * 0.35, Paint()..color = Colors.white.withOpacity(0.75));
+        _drawBar(canvas, paint, rend.radius, h!, c);
+        canvas.restore();
+        continue;
+      }
+
+      // Hero / minion
+      canvas.drawCircle(const Offset(2, 6), rend.radius, Paint()..color = const Color(0x55000000));
+      paint.color = rend.color;
+      canvas.drawCircle(Offset.zero, rend.radius, paint);
+      if (isHero) {
+        stroke.color = id == world.playerHeroId ? Colors.white : const Color(0xFFFFD54F);
+        canvas.drawCircle(Offset.zero, rend.radius, stroke);
+        canvas.drawCircle(Offset.zero, rend.radius * 0.45, Paint()..color = Colors.white.withOpacity(0.35));
+      } else {
+        stroke.color = Colors.white.withOpacity(0.55);
+        stroke.strokeWidth = 1.8;
+        canvas.drawCircle(Offset.zero, rend.radius, stroke);
+      }
+
+      if (h != null) {
         Color barColor = const Color(0xFF44FF44);
         if (teamComp != null) {
           barColor = teamComp.team == Team.blue ? const Color(0xFF55CCFF) : const Color(0xFFFF6B6B);
@@ -920,33 +1206,29 @@ class WorldPainter extends CustomPainter {
     camera.restore(canvas);
   }
 
-  void _drawBase(Canvas canvas, Team team) {
+  void _drawBase(Canvas canvas, Team team, Offset center) {
     final isBlue = team == Team.blue;
-    final rect = isBlue
-        ? const Rect.fromLTWH(-100, 1320, 300, 560)
-        : Rect.fromLTWH(GameConfig.worldWidth - 200, 1320, 300, 560);
-    final rrect = RRect.fromRectAndRadius(rect, const Radius.circular(40));
-    canvas.drawRRect(rrect, Paint()..color = isBlue ? const Color(0xFF1D3160) : const Color(0xFF5A1D1D));
-    canvas.drawRRect(rrect, Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 4
-      ..color = isBlue ? const Color(0xFF4A7BD0) : const Color(0xFFD04A4A));
+    final outer = isBlue ? const Color(0xFF1B3159) : const Color(0xFF591B1B);
+    final rim = isBlue ? const Color(0xFF5CA8FF) : const Color(0xFFFF5C5C);
 
-    final nexus = isBlue ? const Offset(110, 1600) : Offset(GameConfig.worldWidth - 110, 1600);
-    canvas.drawCircle(nexus, 46, Paint()..color = isBlue ? const Color(0xFF2E4F9E) : const Color(0xFF9E2E2E));
-    canvas.drawCircle(nexus, 46, Paint()
+    canvas.drawCircle(center, 185, Paint()..color = outer);
+    canvas.drawCircle(center, 185, Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 8
+      ..color = rim.withOpacity(0.75));
+    canvas.drawCircle(center, 140, Paint()..color = rim.withOpacity(0.18));
+    canvas.drawCircle(center, 140, Paint()
       ..style = PaintingStyle.stroke
       ..strokeWidth = 3
-      ..color = Colors.white.withOpacity(0.5));
-    canvas.drawCircle(nexus, 22, Paint()..color = isBlue ? const Color(0xFF7FB2FF) : const Color(0xFFFF8A8A));
+      ..color = Colors.white.withOpacity(0.35));
   }
 
   void _drawBar(Canvas canvas, Paint paint, double radius, Health h, Color color) {
     final w = radius * 2;
     const bh = 5.0;
-    final top = -radius - 12;
-    paint.color = const Color(0x88000000);
-    canvas.drawRect(Rect.fromLTWH(-radius, top, w, bh), paint);
+    final top = -radius - 14;
+    paint.color = const Color(0xAA000000);
+    canvas.drawRect(Rect.fromLTWH(-radius - 1, top - 1, w + 2, bh + 2), paint);
     final frac = (h.current / h.max).clamp(0.0, 1.0);
     paint.color = color;
     canvas.drawRect(Rect.fromLTWH(-radius, top, w * frac, bh), paint);
@@ -976,7 +1258,7 @@ class Minimap extends StatelessWidget {
       width: 150,
       height: 150,
       decoration: BoxDecoration(
-        color: Colors.black.withOpacity(0.7),
+        color: Colors.black.withOpacity(0.75),
         border: Border.all(color: Colors.white54, width: 1.5),
         borderRadius: BorderRadius.circular(4),
       ),
@@ -993,65 +1275,111 @@ class _MinimapPainter extends CustomPainter {
 
   _MinimapPainter({required this.world, required this.camera});
 
+  Path _polyPath(List<Offset> pts, double sx, double sy) {
+    final path = Path();
+    path.moveTo(pts[0].dx * sx, pts[0].dy * sy);
+    for (int i = 1; i < pts.length; i++) {
+      path.lineTo(pts[i].dx * sx, pts[i].dy * sy);
+    }
+    return path;
+  }
+
   @override
   void paint(Canvas canvas, Size size) {
     final sx = size.width / GameConfig.worldWidth;
     final sy = size.height / GameConfig.worldHeight;
 
-    final lanePaint = Paint()..color = const Color(0xFF3A4A2A);
-    for (final y in GameConfig.laneYs) {
-      canvas.drawRect(
-        Rect.fromLTWH(0, y * sy - 4, size.width, 8),
-        lanePaint,
-      );
-    }
-
-    final labelStyle = TextStyle(
-      color: Colors.white.withOpacity(0.7),
-      fontSize: 9,
-      fontWeight: FontWeight.bold,
+    canvas.drawRect(Rect.fromLTWH(0, 0, size.width, size.height), Paint()..color = const Color(0xFF0A161A));
+    final terrain = RRect.fromRectAndRadius(
+      Rect.fromLTWH(2, 2, size.width - 4, size.height - 4),
+      const Radius.circular(6),
     );
-    final labels = ['TOP', 'MID', 'BOT'];
-    for (int i = 0; i < GameConfig.laneYs.length; i++) {
-      final tp = TextPainter(
-        text: TextSpan(text: labels[i], style: labelStyle),
-        textDirection: TextDirection.ltr,
-      )..layout();
-      tp.paint(canvas, Offset(4, GameConfig.laneYs[i] * sy - tp.height / 2));
+    canvas.drawRRect(terrain, Paint()..color = const Color(0xFF1B3824));
+
+    // River
+    final riverPath = Path()
+      ..moveTo(600 * sx, 500 * sy)
+      ..quadraticBezierTo(1600 * sx, 1600 * sy, 2600 * sx, 2700 * sy);
+    canvas.drawPath(riverPath, Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 7
+      ..strokeCap = StrokeCap.round
+      ..color = const Color(0xFF1E6B86));
+
+    // Lanes
+    final laneOuter = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 6
+      ..strokeJoin = StrokeJoin.round
+      ..strokeCap = StrokeCap.round
+      ..color = const Color(0xFF2A3524);
+    final laneInner = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 3.5
+      ..strokeJoin = StrokeJoin.round
+      ..strokeCap = StrokeCap.round
+      ..color = const Color(0xFF8B8E74);
+
+    for (final pts in GameConfig.lanePaths) {
+      final p = _polyPath(pts, sx, sy);
+      canvas.drawPath(p, laneOuter);
+      canvas.drawPath(p, laneInner);
     }
 
-    final baseBlue = Paint()..color = const Color(0xFF1E3F7A);
-    final baseRed = Paint()..color = const Color(0xFF7A1E1E);
-    canvas.drawCircle(Offset(GameConfig.blueBaseX * sx, GameConfig.laneY * sy), 8, baseBlue);
-    canvas.drawCircle(Offset(GameConfig.redBaseX * sx, GameConfig.laneY * sy), 8, baseRed);
+    // Bases
+    final blueBase = Offset(GameConfig.blueBase.dx * sx, GameConfig.blueBase.dy * sy);
+    final redBase = Offset(GameConfig.redBase.dx * sx, GameConfig.redBase.dy * sy);
+    canvas.drawCircle(blueBase, 11, Paint()..color = const Color(0xFF234B8C));
+    canvas.drawCircle(blueBase, 11, Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.5
+      ..color = const Color(0xFF6CB2FF));
+    canvas.drawCircle(redBase, 11, Paint()..color = const Color(0xFF8C2323));
+    canvas.drawCircle(redBase, 11, Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.5
+      ..color = const Color(0xFFFF7A7A));
 
-    for (final id in world.query([TowerTag, Position, TeamComp, Health]).toList()) {
+    // Towers & Nexus
+    for (final id in world.query([Position, TeamComp, Health]).toList()) {
       if (!world.get<Health>(id)!.isAlive) continue;
       if (world.has<DeadTag>(id)) continue;
+      if (world.has<ProjectileTag>(id)) continue;
+
       final pos = world.get<Position>(id)!.value;
       final team = world.get<TeamComp>(id)!.team;
-      final p = Paint()..color = team == Team.blue ? const Color(0xFF4488FF) : const Color(0xFFFF4444);
-      canvas.drawRect(
-        Rect.fromCenter(center: Offset(pos.dx * sx, pos.dy * sy), width: 7, height: 7),
-        p,
-      );
+      final pt = Offset(pos.dx * sx, pos.dy * sy);
+
+      if (world.has<TowerTag>(id)) {
+        final c = team == Team.blue ? const Color(0xFF4A8CFF) : const Color(0xFFFF4A4A);
+        canvas.drawRect(Rect.fromCenter(center: pt, width: 6, height: 6), Paint()..color = c);
+      } else if (world.has<NexusTag>(id)) {
+        final c = team == Team.blue ? const Color(0xFF9CC7FF) : const Color(0xFFFF9C9C);
+        canvas.drawCircle(pt, 5, Paint()..color = c);
+        canvas.drawCircle(pt, 5, Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.5
+          ..color = Colors.white);
+      }
     }
 
+    // Heroes
     for (final id in world.query([HeroTag, Position, Health]).toList()) {
       if (!world.get<Health>(id)!.isAlive) continue;
       if (world.has<DeadTag>(id)) continue;
       final pos = world.get<Position>(id)!.value;
+      final pt = Offset(pos.dx * sx, pos.dy * sy);
       final isPlayer = id == world.playerHeroId;
-      final p = Paint()..color = isPlayer ? Colors.yellow : Colors.orange;
-      canvas.drawCircle(Offset(pos.dx * sx, pos.dy * sy), isPlayer ? 5 : 4, p);
+      canvas.drawCircle(pt, isPlayer ? 5 : 4, Paint()..color = isPlayer ? Colors.yellow : Colors.orange);
       if (isPlayer) {
-        p.style = PaintingStyle.stroke;
-        p.strokeWidth = 1.5;
-        p.color = Colors.white;
-        canvas.drawCircle(Offset(pos.dx * sx, pos.dy * sy), 6, p);
+        canvas.drawCircle(pt, 6.5, Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.5
+          ..color = Colors.white);
       }
     }
 
+    // Camera rect
     if (camera.viewport.width > 0) {
       final viewW = camera.viewport.width / camera.zoom;
       final viewH = camera.viewport.height / camera.zoom;
@@ -1060,12 +1388,24 @@ class _MinimapPainter extends CustomPainter {
         width: viewW * sx,
         height: viewH * sy,
       );
-      final vp = Paint()
-        ..color = Colors.white.withOpacity(0.5)
+      canvas.drawRect(viewRect, Paint()
+        ..color = Colors.white.withOpacity(0.55)
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 1;
-      canvas.drawRect(viewRect, vp);
+        ..strokeWidth = 1.2);
     }
+
+    // Labels
+    const labelStyle = TextStyle(color: Colors.white70, fontSize: 8, fontWeight: FontWeight.bold);
+    void label(String text, Offset pos) {
+      final tp = TextPainter(
+        text: TextSpan(text: text, style: labelStyle),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      tp.paint(canvas, pos);
+    }
+    label('TOP', Offset(4, 4));
+    label('MID', Offset(size.width / 2 - 10, size.height / 2 - 14));
+    label('BOT', Offset(size.width - 26, size.height - 14));
   }
 
   @override

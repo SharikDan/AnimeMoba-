@@ -33,7 +33,7 @@ int createMinion(World world, Team team, Offset pos, int laneIndex) {
   world.add(id, Renderable(radius: GameConfig.minionRadius, color: team == Team.blue ? const Color(0xFF4488FF) : const Color(0xFFFF4444)));
   world.add(id, MinionTag());
   world.add(id, MoveTarget());
-  world.add(id, Lane(laneIndex));
+  world.add(id, Lane(laneIndex, 1));
   return id;
 }
 
@@ -44,8 +44,20 @@ int createTower(World world, Team team, Offset pos, int laneIndex) {
   world.add(id, Health(max: GameConfig.towerHp));
   world.add(id, Attack(damage: GameConfig.towerDamage, range: GameConfig.towerAttackRange, cooldownMax: GameConfig.towerAttackCooldown));
   world.add(id, MoveSpeed(0));
-  world.add(id, Renderable(radius: GameConfig.towerRadius, color: team == Team.blue ? const Color(0xFF0000AA) : const Color(0xFFAA0000), isSquare: true));
+  world.add(id, Renderable(radius: GameConfig.towerRadius, color: team == Team.blue ? const Color(0xFF2266FF) : const Color(0xFFFF3333), isSquare: true));
   world.add(id, TowerTag());
-  world.add(id, Lane(laneIndex));
+  world.add(id, Lane(laneIndex, 0));
+  return id;
+}
+
+int createNexus(World world, Team team, Offset pos) {
+  final id = world.create();
+  world.add(id, Position(pos));
+  world.add(id, TeamComp(team));
+  world.add(id, Health(max: GameConfig.nexusHp));
+  world.add(id, Attack(damage: GameConfig.nexusDamage, range: GameConfig.nexusAttackRange, cooldownMax: GameConfig.nexusAttackCooldown));
+  world.add(id, MoveSpeed(0));
+  world.add(id, Renderable(radius: GameConfig.nexusRadius, color: team == Team.blue ? const Color(0xFF66AAFF) : const Color(0xFFFF6666)));
+  world.add(id, NexusTag());
   return id;
 }

@@ -44,6 +44,7 @@ class Renderable {
 
 class MinionTag { const MinionTag(); }
 class TowerTag { const TowerTag(); }
+class NexusTag { const NexusTag(); }
 
 class HeroTag {
   final bool isBot;
@@ -102,7 +103,8 @@ class Abilities {
 
 class Lane {
   final int index;
-  Lane(this.index);
+  int wpIndex;
+  Lane(this.index, [this.wpIndex = 0]);
 }
 
 class Inventory {
