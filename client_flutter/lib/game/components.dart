@@ -1,6 +1,5 @@
 import 'dart:ui';
-
-enum Team { blue, red }
+import '../engine.dart';
 
 class Position {
   Offset value;
@@ -44,7 +43,6 @@ class Renderable {
 }
 
 class MinionTag { const MinionTag(); }
-
 class TowerTag { const TowerTag(); }
 
 class HeroTag {
@@ -100,4 +98,14 @@ class Ability {
 class Abilities {
   final List<Ability> list;
   Abilities(this.list);
+}
+
+class Lane {
+  final int index;
+  Lane(this.index);
+}
+
+class Inventory {
+  final List<String> itemIds = [];
+  Inventory();
 }

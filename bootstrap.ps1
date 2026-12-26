@@ -130,8 +130,10 @@ bool circleOverlap(Offset a, double ra, Offset b, double rb) {
     W 'client_flutter/lib/game/config.dart' @'
 class GameConfig {
   static const double worldWidth = 3200;
-  static const double laneY = 400;
+  static const double worldHeight = 3200;
+  static const double laneY = 1600;
   static const double laneHeight = 160;
+  static const List<double> laneYs = [400, 1600, 2800];
 
   static const double minionSpawnInterval = 7.0;
   static const double minionSpeed = 55;
@@ -175,6 +177,8 @@ class GameConfig {
 
   static const double blueTowerX = 220;
   static const double redTowerX = worldWidth - 220;
+  static const double blueBaseX = 200;
+  static const double redBaseX = worldWidth - 200;
   static const double blueSpawnX = 360;
   static const double redSpawnX = worldWidth - 360;
   static const double blueMinionX = 320;
@@ -230,7 +234,6 @@ class Renderable {
 }
 
 class MinionTag { const MinionTag(); }
-
 class TowerTag { const TowerTag(); }
 
 class HeroTag {
@@ -248,11 +251,6 @@ class ProjectileTag {
   final int? casterId;
   double ttl = 2.5;
   ProjectileTag({required this.velocity, required this.damage, required this.team, this.casterId});
-}
-
-class Inventory {
-  final List<String> itemIds = [];
-  Inventory();
 }
 
 class AITag {
@@ -292,6 +290,16 @@ class Abilities {
   final List<Ability> list;
   Abilities(this.list);
 }
+
+class Lane {
+  final int index;
+  Lane(this.index);
+}
+
+class Inventory {
+  final List<String> itemIds = [];
+  Inventory();
+}
 '@
 
     W 'client_flutter/lib/game/factories.dart' @'
@@ -320,7 +328,7 @@ int createHero(World world, Team team, Offset pos, bool isBot) {
   return id;
 }
 
-int createMinion(World world, Team team, Offset pos) {
+int createMinion(World world, Team team, Offset pos, int laneIndex) {
   final id = world.create();
   world.add(id, Position(pos));
   world.add(id, TeamComp(team));
@@ -330,10 +338,11 @@ int createMinion(World world, Team team, Offset pos) {
   world.add(id, Renderable(radius: GameConfig.minionRadius, color: team == Team.blue ? const Color(0xFF4488FF) : const Color(0xFFFF4444)));
   world.add(id, MinionTag());
   world.add(id, MoveTarget());
+  world.add(id, Lane(laneIndex));
   return id;
 }
 
-int createTower(World world, Team team, Offset pos) {
+int createTower(World world, Team team, Offset pos, int laneIndex) {
   final id = world.create();
   world.add(id, Position(pos));
   world.add(id, TeamComp(team));
@@ -342,6 +351,7 @@ int createTower(World world, Team team, Offset pos) {
   world.add(id, MoveSpeed(0));
   world.add(id, Renderable(radius: GameConfig.towerRadius, color: team == Team.blue ? const Color(0xFF0000AA) : const Color(0xFFAA0000), isSquare: true));
   world.add(id, TowerTag());
+  world.add(id, Lane(laneIndex));
   return id;
 }
 '@
@@ -424,8 +434,11 @@ class SpawnSystem extends System {
     _timer = 0;
     _wave++;
     final idx = (_wave % 3) - 1;
-    createMinion(world, Team.blue, Offset(GameConfig.blueMinionX, GameConfig.laneY + idx * 30.0));
-    createMinion(world, Team.red, Offset(GameConfig.redMinionX, GameConfig.laneY + idx * 30.0));
+    for (int lane = 0; lane < GameConfig.laneYs.length; lane++) {
+      final y = GameConfig.laneYs[lane] + idx * 30.0;
+      createMinion(world, Team.blue, Offset(GameConfig.blueMinionX, y), lane);
+      createMinion(world, Team.red, Offset(GameConfig.redMinionX, y), lane);
+    }
   }
 }
 
@@ -435,12 +448,10 @@ class AISystem extends System {
     for (final id in world.query([AITag, Position, TeamComp, Health]).toList()) {
       if (!world.get<Health>(id)!.isAlive) continue;
       if (world.has<DeadTag>(id)) continue;
-
       final ai = world.get<AITag>(id)!;
       ai.thinkTimer += dt;
       if (ai.thinkTimer < 0.2) continue;
       ai.thinkTimer = 0;
-
       final pos = world.get<Position>(id)!.value;
       final team = world.get<TeamComp>(id)!.team;
 
@@ -486,7 +497,6 @@ class AISystem extends System {
       final ab = abilities.list[i];
       if (!ab.ready) continue;
       if (mana.current < ab.manaCost) continue;
-
       if (ab.type == 'self_heal') {
         if (health.current < health.max * 0.5) useAbility(world, heroId, i);
       } else if (ab.type == 'projectile') {
@@ -503,44 +513,51 @@ class AISystem extends System {
   }
 }
 
-class MinionSystem extends System {
-  @override
-  void update(World world, double dt) {
-    for (final id in world.query([MinionTag, Position, TeamComp, Health, MoveTarget, Attack]).toList()) {
-      final health = world.get<Health>(id)!;
-      if (!health.isAlive) continue;
-      if (world.has<DeadTag>(id)) continue;
-
-      final pos = world.get<Position>(id)!.value;
-      final team = world.get<TeamComp>(id)!.team;
-      final atkRange = world.get<Attack>(id)!.range;
-
-      bool hasTargetInRange = false;
-      for (final t in world.query([Position, TeamComp, Health])) {
-        if (world.get<TeamComp>(t)!.team == team) continue;
-        if (!world.get<Health>(t)!.isAlive) continue;
-        if (world.has<DeadTag>(t)) continue;
-        if (world.has<ProjectileTag>(t)) continue;
-        final d = (world.get<Position>(t)!.value - pos).distance;
-        if (d <= atkRange) { hasTargetInRange = true; break; }
-      }
-
-      if (hasTargetInRange) {
-        world.get<MoveTarget>(id)!.value = pos;
-        continue;
-      }
-
-      int? enemyTowerId;
-      for (final e in world.query([TowerTag, TeamComp, Position])) {
-        if (world.get<TeamComp>(e)!.team != team) { enemyTowerId = e; break; }
-      }
-      if (enemyTowerId != null) {
-        world.get<MoveTarget>(id)!.value = world.get<Position>(enemyTowerId)!.value;
-      }
-    }
-  }
-}
-
+class MinionSystem extends System {
+  @override
+  void update(World world, double dt) {
+    for (final id in world.query([MinionTag, Position, TeamComp, Health, MoveTarget, Attack, Lane]).toList()) {
+      final health = world.get<Health>(id)!;
+      if (!health.isAlive) continue;
+      if (world.has<DeadTag>(id)) continue;
+
+      final pos = world.get<Position>(id)!.value;
+      final team = world.get<TeamComp>(id)!.team;
+      final atkRange = world.get<Attack>(id)!.range;
+      final lane = world.get<Lane>(id)!.index;
+
+      bool hasTargetInRange = false;
+      for (final t in world.query([Position, TeamComp, Health])) {
+        if (world.get<TeamComp>(t)!.team == team) continue;
+        if (!world.get<Health>(t)!.isAlive) continue;
+        if (world.has<DeadTag>(t)) continue;
+        if (world.has<ProjectileTag>(t)) continue;
+        final d = (world.get<Position>(t)!.value - pos).distance;
+        if (d <= atkRange) { hasTargetInRange = true; break; }
+      }
+
+      if (hasTargetInRange) {
+        world.get<MoveTarget>(id)!.value = pos;
+        continue;
+      }
+
+      int? enemyTowerId;
+      for (final e in world.query([TowerTag, TeamComp, Position, Lane])) {
+        if (world.get<TeamComp>(e)!.team != team && world.get<Lane>(e)!.index == lane) {
+          enemyTowerId = e;
+          break;
+        }
+      }
+      if (enemyTowerId != null) {
+        world.get<MoveTarget>(id)!.value = world.get<Position>(enemyTowerId)!.value;
+      } else {
+        final targetX = team == Team.blue ? GameConfig.redBaseX : GameConfig.blueBaseX;
+        world.get<MoveTarget>(id)!.value = Offset(targetX, GameConfig.laneYs[lane]);
+      }
+    }
+  }
+}
+
 class MovementSystem extends System {
   @override
   void update(World world, double dt) {
@@ -548,11 +565,9 @@ class MovementSystem extends System {
       if (world.has<DeadTag>(id)) continue;
       final speed = world.get<MoveSpeed>(id)!.value;
       if (speed <= 0) continue;
-
       final pos = world.get<Position>(id)!.value;
       final target = world.get<MoveTarget>(id)!.value;
       if (target == null) continue;
-
       final dir = target - pos;
       final len = dir.distance;
       if (len < 6) { world.get<MoveTarget>(id)!.value = null; continue; }
@@ -567,13 +582,10 @@ class CombatSystem extends System {
     for (final id in world.query([Attack, Position, TeamComp, Health]).toList()) {
       if (!world.get<Health>(id)!.isAlive) continue;
       if (world.has<DeadTag>(id)) continue;
-
       final attack = world.get<Attack>(id)!;
       if (attack.cooldown > 0) { attack.cooldown -= dt; continue; }
-
       final pos = world.get<Position>(id)!.value;
       final team = world.get<TeamComp>(id)!.team;
-
       int? targetId;
       double bestDist = double.infinity;
       for (final t in world.query([Position, TeamComp, Health])) {
@@ -584,7 +596,6 @@ class CombatSystem extends System {
         final d = (world.get<Position>(t)!.value - pos).distance;
         if (d <= attack.range && d < bestDist) { bestDist = d; targetId = t; }
       }
-
       if (targetId == null) continue;
       final targetHealth = world.get<Health>(targetId)!;
       targetHealth.damage(attack.damage);
@@ -601,7 +612,6 @@ class ProjectileSystem extends System {
       final tag = world.get<ProjectileTag>(id)!;
       tag.ttl -= dt;
       if (tag.ttl <= 0) { world.destroy(id); continue; }
-
       final pos = world.get<Position>(id)!.value;
       world.get<Position>(id)!.value = pos + tag.velocity * dt;
 
@@ -611,7 +621,6 @@ class ProjectileSystem extends System {
         if (world.get<TeamComp>(t)!.team == tag.team) continue;
         if (!world.get<Health>(t)!.isAlive) continue;
         if (world.has<DeadTag>(t)) continue;
-
         final tPos = world.get<Position>(t)!.value;
         final tRad = world.get<Renderable>(t)!.radius;
         if (circleOverlap(world.get<Position>(id)!.value, 9, tPos, tRad)) {
@@ -667,12 +676,26 @@ class DeathSystem extends System {
       if (world.has<HeroTag>(id)) {
         world.add(id, DeadTag(GameConfig.respawnDelay));
       } else if (world.has<TowerTag>(id)) {
-        world.winnerTeam = world.get<TeamComp>(id)!.team == Team.blue ? Team.red : Team.blue;
-        world.gameOver = true;
+        final team = world.get<TeamComp>(id)!.team;
         world.destroy(id);
+        _checkVictory(world, team);
       } else {
         world.destroy(id);
       }
+    }
+  }
+
+  void _checkVictory(World world, Team deadTeam) {
+    if (world.gameOver) return;
+    int remaining = 0;
+    for (final e in world.query([TowerTag, TeamComp, Health])) {
+      if (world.get<TeamComp>(e)!.team == deadTeam && world.get<Health>(e)!.isAlive) {
+        remaining++;
+      }
+    }
+    if (remaining == 0) {
+      world.winnerTeam = deadTeam == Team.blue ? Team.red : Team.blue;
+      world.gameOver = true;
     }
   }
 
@@ -700,17 +723,11 @@ class DeathSystem extends System {
       tag.xp -= needed;
       tag.level++;
       final health = w.get<Health>(heroId);
-      if (health != null) {
-        health.max += GameConfig.hpPerLevel;
-        health.current = health.max;
-      }
+      if (health != null) { health.max += GameConfig.hpPerLevel; health.current = health.max; }
       final atk = w.get<Attack>(heroId);
       if (atk != null) atk.damage += GameConfig.damagePerLevel;
       final mana = w.get<Mana>(heroId);
-      if (mana != null) {
-        mana.max += GameConfig.manaPerLevel;
-        mana.current = mana.max;
-      }
+      if (mana != null) { mana.max += GameConfig.manaPerLevel; mana.current = mana.max; }
     }
   }
 }
@@ -757,8 +774,12 @@ void setupBattle(World world) {
   world.addSystem(DeathSystem());
   world.addSystem(RespawnSystem());
 
-  world.blueTowerId = createTower(world, Team.blue, Offset(GameConfig.blueTowerX, GameConfig.laneY));
-  world.redTowerId  = createTower(world, Team.red,  Offset(GameConfig.redTowerX, GameConfig.laneY));
+  for (int lane = 0; lane < GameConfig.laneYs.length; lane++) {
+    final y = GameConfig.laneYs[lane];
+    createTower(world, Team.blue, Offset(GameConfig.blueTowerX, y), lane);
+    createTower(world, Team.red, Offset(GameConfig.redTowerX, y), lane);
+  }
+
   world.playerHeroId = createHero(world, Team.blue, Offset(GameConfig.blueSpawnX, GameConfig.laneY), false);
   world.enemyHeroId  = createHero(world, Team.red,  Offset(GameConfig.redSpawnX, GameConfig.laneY), true);
 }
@@ -787,10 +808,18 @@ class WorldPainter extends CustomPainter {
     camera.apply(canvas);
 
     final lanePaint = Paint()..color = const Color(0xFF3A4A2A);
-    canvas.drawRect(
-      Rect.fromLTWH(-10000, GameConfig.laneY - GameConfig.laneHeight / 2, GameConfig.worldWidth + 20000, GameConfig.laneHeight),
-      lanePaint,
-    );
+    for (final y in GameConfig.laneYs) {
+      canvas.drawRect(
+        Rect.fromLTWH(-10000, y - GameConfig.laneHeight / 2, GameConfig.worldWidth + 20000, GameConfig.laneHeight),
+        lanePaint,
+      );
+    }
+
+    final basePaint = Paint();
+    basePaint.color = const Color(0xFF1E3F7A);
+    canvas.drawCircle(Offset(GameConfig.blueBaseX, GameConfig.laneY), 140, basePaint);
+    basePaint.color = const Color(0xFF7A1E1E);
+    canvas.drawCircle(Offset(GameConfig.redBaseX, GameConfig.laneY), 140, basePaint);
 
     final paint = Paint()..style = PaintingStyle.fill;
     for (final id in world.query([Position, Renderable])) {
@@ -962,7 +991,7 @@ class _GamePageState extends State<GamePage> with SingleTickerProviderStateMixin
     final heroId = _world.playerHeroId;
     if (heroId != null && _world.entities.contains(heroId)) {
       final pos = _world.get<Position>(heroId)?.value;
-      if (pos != null) _camera.position = Offset(pos.dx, GameConfig.laneY);
+      if (pos != null) _camera.position = Offset(pos.dx, pos.dy);
     }
     _repaint.value++;
     _hudCounter++;
@@ -1046,7 +1075,7 @@ class _GamePageState extends State<GamePage> with SingleTickerProviderStateMixin
     if (_world.has<DeadTag>(heroId)) return;
     _camera.viewport = viewport;
     final worldPos = _camera.screenToWorld(details.localPosition);
-    _world.get<MoveTarget>(heroId)?.value = Offset(worldPos.dx, GameConfig.laneY);
+    _world.get<MoveTarget>(heroId)?.value = worldPos;
   }
 
   void _onJoystickMove(Offset direction) {

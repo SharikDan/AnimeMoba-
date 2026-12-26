@@ -20,10 +20,18 @@ class WorldPainter extends CustomPainter {
     camera.apply(canvas);
 
     final lanePaint = Paint()..color = const Color(0xFF3A4A2A);
-    canvas.drawRect(
-      Rect.fromLTWH(0, GameConfig.laneY - GameConfig.laneHeight / 2, GameConfig.worldWidth, GameConfig.laneHeight),
-      lanePaint,
-    );
+    for (final y in GameConfig.laneYs) {
+      canvas.drawRect(
+        Rect.fromLTWH(-10000, y - GameConfig.laneHeight / 2, GameConfig.worldWidth + 20000, GameConfig.laneHeight),
+        lanePaint,
+      );
+    }
+
+    final basePaint = Paint();
+    basePaint.color = const Color(0xFF1E3F7A);
+    canvas.drawCircle(Offset(GameConfig.blueBaseX, GameConfig.laneY), 140, basePaint);
+    basePaint.color = const Color(0xFF7A1E1E);
+    canvas.drawCircle(Offset(GameConfig.redBaseX, GameConfig.laneY), 140, basePaint);
 
     final paint = Paint()..style = PaintingStyle.fill;
     for (final id in world.query([Position, Renderable])) {

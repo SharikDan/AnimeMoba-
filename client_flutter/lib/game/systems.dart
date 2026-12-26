@@ -16,8 +16,11 @@ class SpawnSystem extends System {
     _timer = 0;
     _wave++;
     final idx = (_wave % 3) - 1;
-    createMinion(world, Team.blue, Offset(GameConfig.blueMinionX, GameConfig.laneY + idx * 30.0));
-    createMinion(world, Team.red, Offset(GameConfig.redMinionX, GameConfig.laneY + idx * 30.0));
+    for (int lane = 0; lane < GameConfig.laneYs.length; lane++) {
+      final y = GameConfig.laneYs[lane] + idx * 30.0;
+      createMinion(world, Team.blue, Offset(GameConfig.blueMinionX, y), lane);
+      createMinion(world, Team.red, Offset(GameConfig.redMinionX, y), lane);
+    }
   }
 }
 
@@ -27,12 +30,10 @@ class AISystem extends System {
     for (final id in world.query([AITag, Position, TeamComp, Health]).toList()) {
       if (!world.get<Health>(id)!.isAlive) continue;
       if (world.has<DeadTag>(id)) continue;
-
       final ai = world.get<AITag>(id)!;
       ai.thinkTimer += dt;
       if (ai.thinkTimer < 0.2) continue;
       ai.thinkTimer = 0;
-
       final pos = world.get<Position>(id)!.value;
       final team = world.get<TeamComp>(id)!.team;
 
@@ -78,7 +79,6 @@ class AISystem extends System {
       final ab = abilities.list[i];
       if (!ab.ready) continue;
       if (mana.current < ab.manaCost) continue;
-
       if (ab.type == 'self_heal') {
         if (health.current < health.max * 0.5) useAbility(world, heroId, i);
       } else if (ab.type == 'projectile') {
@@ -95,6 +95,51 @@ class AISystem extends System {
   }
 }
 
+class MinionSystem extends System {
+  @override
+  void update(World world, double dt) {
+    for (final id in world.query([MinionTag, Position, TeamComp, Health, MoveTarget, Attack, Lane]).toList()) {
+      final health = world.get<Health>(id)!;
+      if (!health.isAlive) continue;
+      if (world.has<DeadTag>(id)) continue;
+
+      final pos = world.get<Position>(id)!.value;
+      final team = world.get<TeamComp>(id)!.team;
+      final atkRange = world.get<Attack>(id)!.range;
+      final lane = world.get<Lane>(id)!.index;
+
+      bool hasTargetInRange = false;
+      for (final t in world.query([Position, TeamComp, Health])) {
+        if (world.get<TeamComp>(t)!.team == team) continue;
+        if (!world.get<Health>(t)!.isAlive) continue;
+        if (world.has<DeadTag>(t)) continue;
+        if (world.has<ProjectileTag>(t)) continue;
+        final d = (world.get<Position>(t)!.value - pos).distance;
+        if (d <= atkRange) { hasTargetInRange = true; break; }
+      }
+
+      if (hasTargetInRange) {
+        world.get<MoveTarget>(id)!.value = pos;
+        continue;
+      }
+
+      int? enemyTowerId;
+      for (final e in world.query([TowerTag, TeamComp, Position, Lane])) {
+        if (world.get<TeamComp>(e)!.team != team && world.get<Lane>(e)!.index == lane) {
+          enemyTowerId = e;
+          break;
+        }
+      }
+      if (enemyTowerId != null) {
+        world.get<MoveTarget>(id)!.value = world.get<Position>(enemyTowerId)!.value;
+      } else {
+        final targetX = team == Team.blue ? GameConfig.redBaseX : GameConfig.blueBaseX;
+        world.get<MoveTarget>(id)!.value = Offset(targetX, GameConfig.laneYs[lane]);
+      }
+    }
+  }
+}
+
 class MovementSystem extends System {
   @override
   void update(World world, double dt) {
@@ -102,11 +147,9 @@ class MovementSystem extends System {
       if (world.has<DeadTag>(id)) continue;
       final speed = world.get<MoveSpeed>(id)!.value;
       if (speed <= 0) continue;
-
       final pos = world.get<Position>(id)!.value;
       final target = world.get<MoveTarget>(id)!.value;
       if (target == null) continue;
-
       final dir = target - pos;
       final len = dir.distance;
       if (len < 6) { world.get<MoveTarget>(id)!.value = null; continue; }
@@ -121,13 +164,10 @@ class CombatSystem extends System {
     for (final id in world.query([Attack, Position, TeamComp, Health]).toList()) {
       if (!world.get<Health>(id)!.isAlive) continue;
       if (world.has<DeadTag>(id)) continue;
-
       final attack = world.get<Attack>(id)!;
       if (attack.cooldown > 0) { attack.cooldown -= dt; continue; }
-
       final pos = world.get<Position>(id)!.value;
       final team = world.get<TeamComp>(id)!.team;
-
       int? targetId;
       double bestDist = double.infinity;
       for (final t in world.query([Position, TeamComp, Health])) {
@@ -138,7 +178,6 @@ class CombatSystem extends System {
         final d = (world.get<Position>(t)!.value - pos).distance;
         if (d <= attack.range && d < bestDist) { bestDist = d; targetId = t; }
       }
-
       if (targetId == null) continue;
       final targetHealth = world.get<Health>(targetId)!;
       targetHealth.damage(attack.damage);
@@ -155,7 +194,6 @@ class ProjectileSystem extends System {
       final tag = world.get<ProjectileTag>(id)!;
       tag.ttl -= dt;
       if (tag.ttl <= 0) { world.destroy(id); continue; }
-
       final pos = world.get<Position>(id)!.value;
       world.get<Position>(id)!.value = pos + tag.velocity * dt;
 
@@ -165,7 +203,6 @@ class ProjectileSystem extends System {
         if (world.get<TeamComp>(t)!.team == tag.team) continue;
         if (!world.get<Health>(t)!.isAlive) continue;
         if (world.has<DeadTag>(t)) continue;
-
         final tPos = world.get<Position>(t)!.value;
         final tRad = world.get<Renderable>(t)!.radius;
         if (circleOverlap(world.get<Position>(id)!.value, 9, tPos, tRad)) {
@@ -221,12 +258,26 @@ class DeathSystem extends System {
       if (world.has<HeroTag>(id)) {
         world.add(id, DeadTag(GameConfig.respawnDelay));
       } else if (world.has<TowerTag>(id)) {
-        world.winnerTeam = world.get<TeamComp>(id)!.team == Team.blue ? Team.red : Team.blue;
-        world.gameOver = true;
+        final team = world.get<TeamComp>(id)!.team;
         world.destroy(id);
+        _checkVictory(world, team);
       } else {
         world.destroy(id);
       }
+    }
+  }
+
+  void _checkVictory(World world, Team deadTeam) {
+    if (world.gameOver) return;
+    int remaining = 0;
+    for (final e in world.query([TowerTag, TeamComp, Health])) {
+      if (world.get<TeamComp>(e)!.team == deadTeam && world.get<Health>(e)!.isAlive) {
+        remaining++;
+      }
+    }
+    if (remaining == 0) {
+      world.winnerTeam = deadTeam == Team.blue ? Team.red : Team.blue;
+      world.gameOver = true;
     }
   }
 
@@ -254,17 +305,11 @@ class DeathSystem extends System {
       tag.xp -= needed;
       tag.level++;
       final health = w.get<Health>(heroId);
-      if (health != null) {
-        health.max += GameConfig.hpPerLevel;
-        health.current = health.max;
-      }
+      if (health != null) { health.max += GameConfig.hpPerLevel; health.current = health.max; }
       final atk = w.get<Attack>(heroId);
       if (atk != null) atk.damage += GameConfig.damagePerLevel;
       final mana = w.get<Mana>(heroId);
-      if (mana != null) {
-        mana.max += GameConfig.manaPerLevel;
-        mana.current = mana.max;
-      }
+      if (mana != null) { mana.max += GameConfig.manaPerLevel; mana.current = mana.max; }
     }
   }
 }

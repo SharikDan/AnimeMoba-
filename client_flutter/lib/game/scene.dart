@@ -8,6 +8,7 @@ import 'systems.dart';
 void setupBattle(World world) {
   world.addSystem(SpawnSystem());
   world.addSystem(AISystem());
+  world.addSystem(MinionSystem());
   world.addSystem(MovementSystem());
   world.addSystem(CombatSystem());
   world.addSystem(HeroSystem());
@@ -15,8 +16,12 @@ void setupBattle(World world) {
   world.addSystem(DeathSystem());
   world.addSystem(RespawnSystem());
 
-  world.blueTowerId = createTower(world, Team.blue, Offset(GameConfig.blueTowerX, GameConfig.laneY));
-  world.redTowerId  = createTower(world, Team.red,  Offset(GameConfig.redTowerX, GameConfig.laneY));
+  for (int lane = 0; lane < GameConfig.laneYs.length; lane++) {
+    final y = GameConfig.laneYs[lane];
+    createTower(world, Team.blue, Offset(GameConfig.blueTowerX, y), lane);
+    createTower(world, Team.red, Offset(GameConfig.redTowerX, y), lane);
+  }
+
   world.playerHeroId = createHero(world, Team.blue, Offset(GameConfig.blueSpawnX, GameConfig.laneY), false);
   world.enemyHeroId  = createHero(world, Team.red,  Offset(GameConfig.redSpawnX, GameConfig.laneY), true);
 }

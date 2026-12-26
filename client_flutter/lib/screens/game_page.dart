@@ -44,7 +44,7 @@ class _GamePageState extends State<GamePage> with SingleTickerProviderStateMixin
     final heroId = _world.playerHeroId;
     if (heroId != null && _world.entities.contains(heroId)) {
       final pos = _world.get<Position>(heroId)?.value;
-      if (pos != null) _camera.position = Offset(pos.dx, GameConfig.laneY);
+      if (pos != null) _camera.position = Offset(pos.dx, pos.dy);
     }
     _repaint.value++;
     _hudCounter++;
@@ -128,7 +128,7 @@ class _GamePageState extends State<GamePage> with SingleTickerProviderStateMixin
     if (_world.has<DeadTag>(heroId)) return;
     _camera.viewport = viewport;
     final worldPos = _camera.screenToWorld(details.localPosition);
-    _world.get<MoveTarget>(heroId)?.value = Offset(worldPos.dx, GameConfig.laneY);
+    _world.get<MoveTarget>(heroId)?.value = worldPos;
   }
 
   void _onJoystickMove(Offset direction) {
