@@ -32,8 +32,16 @@ jobs:
       - name: Ensure Android scaffold
         run: |
           cd client_flutter
+          rm -rf android
           flutter create . --platforms=android --project-name anime_moba --org com.animemoba
           flutter pub get
+
+      - name: Patch kotlin_version
+        run: |
+          cd client_flutter/android
+          if ! grep -q "ext.kotlin_version" build.gradle; then
+            sed -i '1i ext.kotlin_version = "1.9.22"' build.gradle
+          fi
 
       - name: Build release APK
         run: |
