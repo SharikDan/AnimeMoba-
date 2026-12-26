@@ -33,6 +33,7 @@ class _GamePageState extends State<GamePage> with SingleTickerProviderStateMixin
   void initState() {
     super.initState();
     setupBattle(_world);
+    _camera.zoom = 0.6;
     _ticker = createTicker(_onTick)..start();
   }
 

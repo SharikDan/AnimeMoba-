@@ -2,7 +2,7 @@ class GameConfig {
   static const double worldWidth = 3200;
   static const double worldHeight = 3200;
   static const double laneY = 1600;
-  static const double laneHeight = 160;
+  static const double laneHeight = 140;
   static const List<double> laneYs = [400, 1600, 2800];
 
   static const double minionSpawnInterval = 7.0;
