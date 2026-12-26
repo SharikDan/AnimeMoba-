@@ -1,14 +1,13 @@
-import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import '../engine.dart';
 import '../game/abilities.dart';
 import '../game/components.dart';
 import '../game/config.dart';
+import '../game/minimap.dart';
 import '../game/painter.dart';
 import '../game/scene.dart';
 import '../game/shop.dart';
-import '../game/minimap.dart';
 
 class GamePage extends StatefulWidget {
   const GamePage({super.key});
@@ -279,6 +278,12 @@ class _Hud extends StatelessWidget {
     required this.onBuy,
   });
 
+  static const Color _gold = Color(0xFFC8AA6E);
+  static const Color _goldBright = Color(0xFFF0E6D2);
+  static const Color _panelBg = Color(0xF00A1420);
+  static const Color _panelBorder = Color(0xFF785A28);
+  static const Color _muted = Color(0xFF808890);
+
   @override
   Widget build(BuildContext context) {
     return ValueListenableBuilder<int>(
@@ -295,118 +300,313 @@ class _Hud extends StatelessWidget {
     final tag = world.get<HeroTag>(heroId);
     final abilities = world.get<Abilities>(heroId);
     final inventory = world.get<Inventory>(heroId);
-    if (health == null || mana == null || tag == null || abilities == null) return const SizedBox.shrink();
+    if (health == null || mana == null || tag == null || abilities == null) {
+      return const SizedBox.shrink();
+    }
 
     return Stack(children: [
-      Positioned(top: 16, left: 16, child: SafeArea(child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(children: [
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-              decoration: BoxDecoration(
-                color: Colors.amber.shade800,
-                borderRadius: BorderRadius.circular(4),
-                border: Border.all(color: Colors.white, width: 1.5),
-              ),
-              child: Text('LV ${tag.level}', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14)),
-            ),
-            const SizedBox(width: 8),
-            _bar('HP', health.current / health.max, Colors.red),
-          ]),
-          const SizedBox(height: 4),
-          Padding(padding: const EdgeInsets.only(left: 68), child: _bar('MP', mana.current / mana.max, Colors.blue)),
-          const SizedBox(height: 4),
-          Padding(padding: const EdgeInsets.only(left: 68), child: _bar('XP', tag.xp / GameConfig.xpForLevel(tag.level), Colors.purple)),
-        ],
-      ))),
-      Positioned(top: 16, right: 16, child: SafeArea(child: Row(mainAxisSize: MainAxisSize.min, children: [
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-          decoration: BoxDecoration(
-            color: Colors.black.withOpacity(0.6),
-            borderRadius: BorderRadius.circular(6),
-            border: Border.all(color: Colors.amber, width: 1.5),
-          ),
+      Positioned(
+        top: 12,
+        left: 12,
+        child: SafeArea(child: Minimap(world: world, camera: camera)),
+      ),
+      Positioned(
+        top: 16,
+        right: 16,
+        child: SafeArea(
           child: Row(mainAxisSize: MainAxisSize.min, children: [
-            const Icon(Icons.monetization_on, color: Colors.amber, size: 18),
-            const SizedBox(width: 6),
-            Text('${tag.gold}', style: const TextStyle(color: Colors.amber, fontWeight: FontWeight.bold, fontSize: 16)),
+            _goldPanel(tag.gold),
+            const SizedBox(width: 8),
+            _shopButton(),
           ]),
         ),
-        const SizedBox(width: 8),
-        GestureDetector(
-          onTap: onToggleShop,
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            decoration: BoxDecoration(
-              color: shopOpen ? Colors.amber.shade700 : Colors.brown.shade700,
-              borderRadius: BorderRadius.circular(6),
-              border: Border.all(color: Colors.white, width: 1.5),
-            ),
-            child: const Text('SHOP', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14)),
+      ),
+      Positioned(
+        bottom: 16,
+        left: 0,
+        right: 0,
+        child: Center(child: _lolPanel(health, mana, tag)),
+      ),
+      if (inventory != null && inventory.itemIds.isNotEmpty)
+        Positioned(
+          bottom: 112,
+          left: 0,
+          right: 0,
+          child: Center(
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              for (final id in inventory.itemIds)
+                Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: _itemBadge(Shop.findById(id)),
+                ),
+            ]),
           ),
         ),
-      ]))),
-      if (inventory != null && inventory.itemIds.isNotEmpty)
-        Positioned(top: 96, left: 16, child: SafeArea(child: Row(children: [
-          for (final id in inventory.itemIds)
-            Padding(padding: const EdgeInsets.only(right: 6), child: _itemBadge(Shop.findById(id))),
-        ]))),
-      Positioned(bottom: 24, right: 24, child: SafeArea(child: Row(mainAxisSize: MainAxisSize.min, children: [
-        for (int i = 0; i < abilities.list.length; i++)
-          Padding(padding: const EdgeInsets.only(left: 12), child: _abilityButton(heroId, abilities.list[i], i, mana)),
-      ]))),
+      Positioned(
+        bottom: 24,
+        right: 24,
+        child: SafeArea(
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (int i = 0; i < abilities.list.length; i++)
+                Padding(
+                  padding: const EdgeInsets.only(left: 12),
+                  child: _abilityButton(heroId, abilities.list[i], i, mana),
+                ),
+            ],
+          ),
+        ),
+      ),
       if (shopOpen)
         Positioned(
-          top: 70, right: 16,
-          child: SafeArea(child: Container(
-            width: 280,
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: Colors.black.withOpacity(0.85),
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: Colors.amber, width: 2),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Text('SHOP', style: TextStyle(color: Colors.amber, fontWeight: FontWeight.bold, fontSize: 16)),
-                const SizedBox(height: 8),
-                for (final item in shopItems) ...[
-                  _shopRow(tag.gold, item),
-                  const SizedBox(height: 6),
-                ],
-              ],
-            ),
-          )),
+          top: 72,
+          right: 16,
+          child: SafeArea(child: _shopPanel(tag.gold)),
         ),
-      Positioned(top: 16, left: 0, right: 0, child: Center(child: SafeArea(child: Minimap(world: world, camera: camera)))),
       if (world.gameOver)
-        Positioned.fill(child: Container(
-          color: Colors.black.withOpacity(0.65),
-          alignment: Alignment.center,
-          child: Text(
-            world.winnerTeam == Team.blue
-                ? '\u041F\u041E\u0411\u0415\u0414\u0410 \u0421\u0418\u041D\u0418\u0425'
-                : '\u041F\u041E\u0411\u0415\u0414\u0410 \u041A\u0420\u0410\u0421\u041D\u042B\u0425',
-            style: const TextStyle(color: Colors.white, fontSize: 48, fontWeight: FontWeight.bold),
+        Positioned.fill(
+          child: Container(
+            color: Colors.black.withOpacity(0.65),
+            alignment: Alignment.center,
+            child: Text(
+              world.winnerTeam == Team.blue
+                  ? '\u041F\u041E\u0411\u0415\u0414\u0410 \u0421\u0418\u041D\u0418\u0425'
+                  : '\u041F\u041E\u0411\u0415\u0414\u0410 \u041A\u0420\u0410\u0421\u041D\u042B\u0425',
+              style: const TextStyle(color: Colors.white, fontSize: 48, fontWeight: FontWeight.bold),
+            ),
           ),
-        )),
+        ),
     ]);
   }
 
-  Widget _itemBadge(ItemDef? item) {
-    if (item == null) return const SizedBox.shrink();
+  Widget _goldPanel(int gold) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
       decoration: BoxDecoration(
-        color: Colors.brown.shade700,
-        borderRadius: BorderRadius.circular(4),
-        border: Border.all(color: Colors.amber, width: 1),
+        color: _panelBg,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: _gold, width: 2),
+        boxShadow: const [
+          BoxShadow(color: Colors.black54, blurRadius: 6, offset: Offset(0, 2)),
+        ],
       ),
-      child: Text(item.name, style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold)),
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        const Icon(Icons.monetization_on, color: _gold, size: 20),
+        const SizedBox(width: 6),
+        Text(
+          '$gold',
+          style: const TextStyle(color: _gold, fontWeight: FontWeight.bold, fontSize: 16),
+        ),
+      ]),
+    );
+  }
+
+  Widget _shopButton() {
+    return GestureDetector(
+      onTap: onToggleShop,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        decoration: BoxDecoration(
+          color: shopOpen ? _gold : const Color(0xFF1A2634),
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: _gold, width: 2),
+          boxShadow: const [
+            BoxShadow(color: Colors.black54, blurRadius: 6, offset: Offset(0, 2)),
+          ],
+        ),
+        child: Text(
+          'SHOP',
+          style: TextStyle(
+            color: shopOpen ? const Color(0xFF0A1420) : _goldBright,
+            fontWeight: FontWeight.bold,
+            fontSize: 14,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _lolPanel(Health health, Mana mana, HeroTag tag) {
+    return Container(
+      decoration: BoxDecoration(
+        color: _panelBg,
+        border: Border.all(color: _panelBorder, width: 2),
+        borderRadius: BorderRadius.circular(10),
+        boxShadow: const [
+          BoxShadow(color: Colors.black54, blurRadius: 8, offset: Offset(0, 3)),
+        ],
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Stack(
+            clipBehavior: Clip.none,
+            children: [
+              Container(
+                width: 68,
+                height: 68,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  gradient: const RadialGradient(
+                    colors: [Color(0xFF5CA8FF), Color(0xFF1A3D6B)],
+                  ),
+                  border: Border.all(color: _gold, width: 3),
+                  boxShadow: const [
+                    BoxShadow(color: Colors.black54, blurRadius: 4, offset: Offset(0, 2)),
+                  ],
+                ),
+                child: const Center(child: Icon(Icons.shield, color: Colors.white, size: 34)),
+              ),
+              Positioned(
+                bottom: -4,
+                right: -4,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF0A1420),
+                    border: Border.all(color: _gold, width: 2),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Text(
+                    '${tag.level}',
+                    style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 11),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(width: 14),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _lolBar(
+                width: 210,
+                height: 18,
+                frac: health.current / health.max,
+                color: const Color(0xFF1EB550),
+                text: '${health.current.round()} / ${health.max.round()}',
+              ),
+              const SizedBox(height: 3),
+              _lolBar(
+                width: 210,
+                height: 14,
+                frac: mana.current / mana.max,
+                color: const Color(0xFF2386D1),
+                text: '${mana.current.round()} / ${mana.max.round()}',
+              ),
+              const SizedBox(height: 3),
+              _lolBar(
+                width: 210,
+                height: 6,
+                frac: tag.xp / GameConfig.xpForLevel(tag.level),
+                color: const Color(0xFF8A5CE6),
+                text: null,
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _lolBar({
+    required double width,
+    required double height,
+    required double frac,
+    required Color color,
+    String? text,
+  }) {
+    final clamped = frac.clamp(0.0, 1.0);
+    return Container(
+      width: width,
+      height: height,
+      decoration: BoxDecoration(
+        color: const Color(0xFF0A1420),
+        border: Border.all(color: const Color(0xFF3A2C12), width: 1.5),
+        borderRadius: BorderRadius.circular(2),
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(1),
+        child: Stack(
+          children: [
+            FractionallySizedBox(
+              widthFactor: clamped,
+              alignment: Alignment.centerLeft,
+              child: Container(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    colors: [color.withOpacity(0.75), color, color.withOpacity(0.9)],
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                  ),
+                ),
+              ),
+            ),
+            Positioned(
+              left: 0,
+              right: 0,
+              top: 0,
+              height: height * 0.45,
+              child: Container(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    colors: [Colors.white.withOpacity(0.25), Colors.transparent],
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                  ),
+                ),
+              ),
+            ),
+            if (text != null)
+              Center(
+                child: Text(
+                  text,
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: height * 0.62,
+                    fontWeight: FontWeight.bold,
+                    shadows: const [
+                      Shadow(color: Colors.black, blurRadius: 2, offset: Offset(0, 1)),
+                    ],
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _shopPanel(int gold) {
+    return Container(
+      width: 280,
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: _panelBg,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: _gold, width: 2),
+        boxShadow: const [
+          BoxShadow(color: Colors.black54, blurRadius: 8, offset: Offset(0, 3)),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Text(
+            'SHOP',
+            style: TextStyle(color: _gold, fontWeight: FontWeight.bold, fontSize: 16),
+          ),
+          const SizedBox(height: 8),
+          for (final item in shopItems) ...[
+            _shopRow(gold, item),
+            const SizedBox(height: 6),
+          ],
+        ],
+      ),
     );
   }
 
@@ -415,33 +615,53 @@ class _Hud extends StatelessWidget {
     return GestureDetector(
       onTap: canBuy ? () => onBuy(item) : null,
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
         decoration: BoxDecoration(
-          color: canBuy ? Colors.brown.shade800 : Colors.grey.shade900,
+          color: canBuy ? const Color(0xFF1A2634) : const Color(0xFF161C22),
           borderRadius: BorderRadius.circular(4),
-          border: Border.all(color: canBuy ? Colors.amber : Colors.grey, width: 1),
+          border: Border.all(
+            color: canBuy ? _gold : const Color(0xFF3A3F44),
+            width: 1,
+          ),
         ),
         child: Row(children: [
-          Expanded(child: Text(item.name, style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.bold))),
-          Text('${item.cost}g', style: TextStyle(color: canBuy ? Colors.amber : Colors.grey, fontSize: 12, fontWeight: FontWeight.bold)),
+          Expanded(
+            child: Text(
+              item.name,
+              style: TextStyle(
+                color: canBuy ? _goldBright : _muted,
+                fontSize: 13,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+          ),
+          Text(
+            '${item.cost}g',
+            style: TextStyle(
+              color: canBuy ? _gold : _muted,
+              fontSize: 12,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
         ]),
       ),
     );
   }
 
-  Widget _bar(String label, double frac, Color color) {
-    return Row(children: [
-      SizedBox(width: 30, child: Text(label, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 12))),
-      Container(
-        width: 160, height: 14,
-        decoration: BoxDecoration(color: Colors.black54, border: Border.all(color: Colors.white24)),
-        child: FractionallySizedBox(
-          alignment: Alignment.centerLeft,
-          widthFactor: frac.clamp(0.0, 1.0),
-          child: Container(color: color),
-        ),
+  Widget _itemBadge(ItemDef? item) {
+    if (item == null) return const SizedBox.shrink();
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(
+        color: _panelBg,
+        borderRadius: BorderRadius.circular(4),
+        border: Border.all(color: _gold, width: 1.5),
       ),
-    ]);
+      child: Text(
+        item.name,
+        style: const TextStyle(color: _goldBright, fontSize: 11, fontWeight: FontWeight.bold),
+      ),
+    );
   }
 
   Widget _abilityButton(int heroId, Ability ab, int i, Mana mana) {
@@ -449,16 +669,54 @@ class _Hud extends StatelessWidget {
     return GestureDetector(
       onTap: ready ? () => useAbility(world, heroId, i) : null,
       child: Container(
-        width: 70, height: 70,
+        width: 72,
+        height: 72,
         decoration: BoxDecoration(
-          color: (ready ? Colors.blue.shade700 : Colors.grey.shade800).withOpacity(0.85),
-          shape: BoxShape.circle,
-          border: Border.all(color: Colors.white, width: 2),
+          color: ready ? const Color(0xFF1A3D6B) : const Color(0xFF1A2229),
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(
+            color: ready ? _gold : const Color(0xFF3A3F44),
+            width: 2.5,
+          ),
+          boxShadow: ready
+              ? [
+                  BoxShadow(
+                    color: const Color(0xFF5CA8FF).withOpacity(0.4),
+                    blurRadius: 8,
+                  ),
+                ]
+              : null,
         ),
-        child: Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
-          Text(ab.name, style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold)),
-          if (!ab.ready) Text(ab.remaining.toStringAsFixed(1), style: const TextStyle(color: Colors.yellow, fontSize: 12)),
-        ])),
+        child: Stack(
+          children: [
+            Center(
+              child: Text(
+                ab.name,
+                style: TextStyle(
+                  color: ready ? _goldBright : _muted,
+                  fontSize: 11,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ),
+            if (!ab.ready)
+              Positioned(
+                bottom: 6,
+                left: 0,
+                right: 0,
+                child: Center(
+                  child: Text(
+                    ab.remaining.toStringAsFixed(1),
+                    style: const TextStyle(
+                      color: _gold,
+                      fontSize: 13,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
       ),
     );
   }
