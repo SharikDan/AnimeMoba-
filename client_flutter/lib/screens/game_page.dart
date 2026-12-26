@@ -7,6 +7,7 @@ import '../game/components.dart';
 import '../game/config.dart';
 import '../game/painter.dart';
 import '../game/scene.dart';
+import '../game/shop.dart';
 
 class GamePage extends StatefulWidget {
   const GamePage({super.key});
@@ -20,13 +21,12 @@ class _GamePageState extends State<GamePage> with SingleTickerProviderStateMixin
   final GameLoop _loop = GameLoop();
   final ValueNotifier<int> _repaint = ValueNotifier<int>(0);
   final ValueNotifier<int> _hud = ValueNotifier<int>(0);
-
   late final Ticker _ticker;
   Duration? _lastElapsed;
   int _hudCounter = 0;
-
   Offset _joystickDir = Offset.zero;
   bool _joystickActive = false;
+  bool _shopOpen = false;
 
   @override
   void initState() {
@@ -41,15 +41,11 @@ class _GamePageState extends State<GamePage> with SingleTickerProviderStateMixin
       _loop.tick(raw, _onFixedTick);
     }
     _lastElapsed = elapsed;
-
     final heroId = _world.playerHeroId;
     if (heroId != null && _world.entities.contains(heroId)) {
       final pos = _world.get<Position>(heroId)?.value;
-      if (pos != null) {
-        _camera.position = Offset(pos.dx, GameConfig.laneY);
-      }
+      if (pos != null) _camera.position = Offset(pos.dx, GameConfig.laneY);
     }
-
     _repaint.value++;
     _hudCounter++;
     if (_hudCounter >= 6) {
@@ -93,14 +89,17 @@ class _GamePageState extends State<GamePage> with SingleTickerProviderStateMixin
                 onTapDown: (d) => _onTap(d, constraints.biggest),
                 child: CustomPaint(
                   size: constraints.biggest,
-                  painter: WorldPainter(
-                    world: _world,
-                    camera: _camera,
-                    repaint: _repaint,
-                  ),
+                  painter: WorldPainter(world: _world, camera: _camera, repaint: _repaint),
                 ),
               ),
-              _Hud(world: _world, camera: _camera, hudNotifier: _hud),
+              _Hud(
+                world: _world,
+                camera: _camera,
+                hudNotifier: _hud,
+                shopOpen: _shopOpen,
+                onToggleShop: () => setState(() => _shopOpen = !_shopOpen),
+                onBuy: _buyItem,
+              ),
               Positioned(
                 left: 24,
                 bottom: 24,
@@ -123,10 +122,10 @@ class _GamePageState extends State<GamePage> with SingleTickerProviderStateMixin
   void _onTap(TapDownDetails details, Size viewport) {
     if (_world.gameOver) return;
     if (_joystickActive) return;
+    if (_shopOpen) return;
     final heroId = _world.playerHeroId;
     if (heroId == null) return;
     if (_world.has<DeadTag>(heroId)) return;
-
     _camera.viewport = viewport;
     final worldPos = _camera.screenToWorld(details.localPosition);
     _world.get<MoveTarget>(heroId)?.value = Offset(worldPos.dx, GameConfig.laneY);
@@ -144,6 +143,13 @@ class _GamePageState extends State<GamePage> with SingleTickerProviderStateMixin
     if (heroId != null && _world.entities.contains(heroId)) {
       _world.get<MoveTarget>(heroId)?.value = null;
     }
+  }
+
+  void _buyItem(ItemDef item) {
+    final heroId = _world.playerHeroId;
+    if (heroId == null) return;
+    Shop.buy(_world, heroId, item);
+    _hud.value++;
   }
 }
 
@@ -243,7 +249,6 @@ class _JoystickPainter extends CustomPainter {
       ..strokeWidth = 2;
     canvas.drawCircle(center, baseRadius, basePaint);
     canvas.drawCircle(center, baseRadius, borderPaint);
-
     final knobPaint = Paint()..color = Colors.white.withOpacity(0.75);
     canvas.drawCircle(center + knobOffset, knobRadius, knobPaint);
   }
@@ -259,11 +264,17 @@ class _Hud extends StatelessWidget {
   final World world;
   final Camera camera;
   final ValueNotifier<int> hudNotifier;
+  final bool shopOpen;
+  final VoidCallback onToggleShop;
+  final ValueChanged<ItemDef> onBuy;
 
   const _Hud({
     required this.world,
     required this.camera,
     required this.hudNotifier,
+    required this.shopOpen,
+    required this.onToggleShop,
+    required this.onBuy,
   });
 
   @override
@@ -276,142 +287,151 @@ class _Hud extends StatelessWidget {
 
   Widget _build(BuildContext context) {
     final heroId = world.playerHeroId;
-    if (heroId == null || !world.entities.contains(heroId)) {
-      return const SizedBox.shrink();
-    }
-
+    if (heroId == null || !world.entities.contains(heroId)) return const SizedBox.shrink();
     final health = world.get<Health>(heroId);
     final mana = world.get<Mana>(heroId);
     final tag = world.get<HeroTag>(heroId);
     final abilities = world.get<Abilities>(heroId);
-    if (health == null || mana == null || tag == null || abilities == null) {
-      return const SizedBox.shrink();
-    }
+    final inventory = world.get<Inventory>(heroId);
+    if (health == null || mana == null || tag == null || abilities == null) return const SizedBox.shrink();
 
     return Stack(children: [
-      Positioned(
-        top: 16,
-        left: 16,
-        child: SafeArea(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(children: [
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: Colors.amber.shade800,
-                    borderRadius: BorderRadius.circular(4),
-                    border: Border.all(color: Colors.white, width: 1.5),
-                  ),
-                  child: Text(
-                    'LV ${tag.level}',
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontWeight: FontWeight.bold,
-                      fontSize: 14,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                _bar('HP', health.current / health.max, Colors.red),
-              ]),
-              const SizedBox(height: 4),
-              Padding(
-                padding: const EdgeInsets.only(left: 68),
-                child: _bar('MP', mana.current / mana.max, Colors.blue),
+      Positioned(top: 16, left: 16, child: SafeArea(child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(children: [
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              decoration: BoxDecoration(
+                color: Colors.amber.shade800,
+                borderRadius: BorderRadius.circular(4),
+                border: Border.all(color: Colors.white, width: 1.5),
               ),
-              const SizedBox(height: 4),
-              Padding(
-                padding: const EdgeInsets.only(left: 68),
-                child: _bar('XP', tag.xp / GameConfig.xpForLevel(tag.level), Colors.purple),
-              ),
-            ],
+              child: Text('LV ${tag.level}', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14)),
+            ),
+            const SizedBox(width: 8),
+            _bar('HP', health.current / health.max, Colors.red),
+          ]),
+          const SizedBox(height: 4),
+          Padding(padding: const EdgeInsets.only(left: 68), child: _bar('MP', mana.current / mana.max, Colors.blue)),
+          const SizedBox(height: 4),
+          Padding(padding: const EdgeInsets.only(left: 68), child: _bar('XP', tag.xp / GameConfig.xpForLevel(tag.level), Colors.purple)),
+        ],
+      ))),
+      Positioned(top: 16, right: 16, child: SafeArea(child: Row(mainAxisSize: MainAxisSize.min, children: [
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+          decoration: BoxDecoration(
+            color: Colors.black.withOpacity(0.6),
+            borderRadius: BorderRadius.circular(6),
+            border: Border.all(color: Colors.amber, width: 1.5),
           ),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            const Icon(Icons.monetization_on, color: Colors.amber, size: 18),
+            const SizedBox(width: 6),
+            Text('${tag.gold}', style: const TextStyle(color: Colors.amber, fontWeight: FontWeight.bold, fontSize: 16)),
+          ]),
         ),
-      ),
-      Positioned(
-        top: 16,
-        right: 16,
-        child: SafeArea(
+        const SizedBox(width: 8),
+        GestureDetector(
+          onTap: onToggleShop,
           child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
             decoration: BoxDecoration(
-              color: Colors.black.withOpacity(0.6),
+              color: shopOpen ? Colors.amber.shade700 : Colors.brown.shade700,
               borderRadius: BorderRadius.circular(6),
-              border: Border.all(color: Colors.amber, width: 1.5),
+              border: Border.all(color: Colors.white, width: 1.5),
             ),
-            child: Row(mainAxisSize: MainAxisSize.min, children: [
-              const Icon(Icons.monetization_on, color: Colors.amber, size: 18),
-              const SizedBox(width: 6),
-              Text(
-                '${tag.gold}',
-                style: const TextStyle(
-                  color: Colors.amber,
-                  fontWeight: FontWeight.bold,
-                  fontSize: 16,
-                ),
-              ),
-            ]),
+            child: const Text('SHOP', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14)),
           ),
         ),
-      ),
-      Positioned(
-        bottom: 24,
-        right: 24,
-        child: SafeArea(
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              for (int i = 0; i < abilities.list.length; i++)
-                Padding(
-                  padding: const EdgeInsets.only(left: 12),
-                  child: _abilityButton(heroId, abilities.list[i], i, mana),
-                ),
-            ],
-          ),
+      ]))),
+      if (inventory != null && inventory.itemIds.isNotEmpty)
+        Positioned(top: 96, left: 16, child: SafeArea(child: Row(children: [
+          for (final id in inventory.itemIds)
+            Padding(padding: const EdgeInsets.only(right: 6), child: _itemBadge(Shop.findById(id))),
+        ]))),
+      Positioned(bottom: 24, right: 24, child: SafeArea(child: Row(mainAxisSize: MainAxisSize.min, children: [
+        for (int i = 0; i < abilities.list.length; i++)
+          Padding(padding: const EdgeInsets.only(left: 12), child: _abilityButton(heroId, abilities.list[i], i, mana)),
+      ]))),
+      if (shopOpen)
+        Positioned(
+          top: 70, right: 16,
+          child: SafeArea(child: Container(
+            width: 280,
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: Colors.black.withOpacity(0.85),
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: Colors.amber, width: 2),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text('SHOP', style: TextStyle(color: Colors.amber, fontWeight: FontWeight.bold, fontSize: 16)),
+                const SizedBox(height: 8),
+                for (final item in shopItems) ...[
+                  _shopRow(tag.gold, item),
+                  const SizedBox(height: 6),
+                ],
+              ],
+            ),
+          )),
         ),
-      ),
       if (world.gameOver)
-        Positioned.fill(
-          child: Container(
-            color: Colors.black.withOpacity(0.65),
-            alignment: Alignment.center,
-            child: Text(
-              world.winnerTeam == Team.blue
-                  ? '\u041F\u041E\u0411\u0415\u0414\u0410 \u0421\u0418\u041D\u0418\u0425'
-                  : '\u041F\u041E\u0411\u0415\u0414\u0410 \u041A\u0420\u0410\u0421\u041D\u042B\u0425',
-              style: const TextStyle(
-                color: Colors.white,
-                fontSize: 48,
-                fontWeight: FontWeight.bold,
-              ),
-            ),
+        Positioned.fill(child: Container(
+          color: Colors.black.withOpacity(0.65),
+          alignment: Alignment.center,
+          child: Text(
+            world.winnerTeam == Team.blue
+                ? '\u041F\u041E\u0411\u0415\u0414\u0410 \u0421\u0418\u041D\u0418\u0425'
+                : '\u041F\u041E\u0411\u0415\u0414\u0410 \u041A\u0420\u0410\u0421\u041D\u042B\u0425',
+            style: const TextStyle(color: Colors.white, fontSize: 48, fontWeight: FontWeight.bold),
           ),
-        ),
+        )),
     ]);
+  }
+
+  Widget _itemBadge(ItemDef? item) {
+    if (item == null) return const SizedBox.shrink();
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+      decoration: BoxDecoration(
+        color: Colors.brown.shade700,
+        borderRadius: BorderRadius.circular(4),
+        border: Border.all(color: Colors.amber, width: 1),
+      ),
+      child: Text(item.name, style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold)),
+    );
+  }
+
+  Widget _shopRow(int gold, ItemDef item) {
+    final canBuy = gold >= item.cost;
+    return GestureDetector(
+      onTap: canBuy ? () => onBuy(item) : null,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+        decoration: BoxDecoration(
+          color: canBuy ? Colors.brown.shade800 : Colors.grey.shade900,
+          borderRadius: BorderRadius.circular(4),
+          border: Border.all(color: canBuy ? Colors.amber : Colors.grey, width: 1),
+        ),
+        child: Row(children: [
+          Expanded(child: Text(item.name, style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.bold))),
+          Text('${item.cost}g', style: TextStyle(color: canBuy ? Colors.amber : Colors.grey, fontSize: 12, fontWeight: FontWeight.bold)),
+        ]),
+      ),
+    );
   }
 
   Widget _bar(String label, double frac, Color color) {
     return Row(children: [
-      SizedBox(
-        width: 30,
-        child: Text(
-          label,
-          style: const TextStyle(
-            color: Colors.white,
-            fontWeight: FontWeight.bold,
-            fontSize: 12,
-          ),
-        ),
-      ),
+      SizedBox(width: 30, child: Text(label, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 12))),
       Container(
-        width: 160,
-        height: 14,
-        decoration: BoxDecoration(
-          color: Colors.black54,
-          border: Border.all(color: Colors.white24),
-        ),
+        width: 160, height: 14,
+        decoration: BoxDecoration(color: Colors.black54, border: Border.all(color: Colors.white24)),
         child: FractionallySizedBox(
           alignment: Alignment.centerLeft,
           widthFactor: frac.clamp(0.0, 1.0),
@@ -426,30 +446,16 @@ class _Hud extends StatelessWidget {
     return GestureDetector(
       onTap: ready ? () => useAbility(world, heroId, i) : null,
       child: Container(
-        width: 70,
-        height: 70,
+        width: 70, height: 70,
         decoration: BoxDecoration(
           color: (ready ? Colors.blue.shade700 : Colors.grey.shade800).withOpacity(0.85),
           shape: BoxShape.circle,
           border: Border.all(color: Colors.white, width: 2),
         ),
-        child: Center(
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            Text(
-              ab.name,
-              style: const TextStyle(
-                color: Colors.white,
-                fontSize: 11,
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-            if (!ab.ready)
-              Text(
-                ab.remaining.toStringAsFixed(1),
-                style: const TextStyle(color: Colors.yellow, fontSize: 12),
-              ),
-          ]),
-        ),
+        child: Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Text(ab.name, style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold)),
+          if (!ab.ready) Text(ab.remaining.toStringAsFixed(1), style: const TextStyle(color: Colors.yellow, fontSize: 12)),
+        ])),
       ),
     );
   }

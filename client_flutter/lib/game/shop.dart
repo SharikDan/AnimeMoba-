@@ -21,11 +21,11 @@ class ItemDef {
   });
 }
 
-const List<ItemDef> shopItems = [
-  ItemDef(id: 'sword',  name: '\u041C\u0435\u0447',     cost: 300, bonusDamage: 15),
-  ItemDef(id: 'shield', name: '\u0429\u0438\u0442',     cost: 350, bonusHp: 200),
-  ItemDef(id: 'boots',  name: '\u0421\u0430\u043F\u043E\u0433\u0438', cost: 250, bonusSpeed: 20),
-  ItemDef(id: 'staff',  name: '\u041F\u043E\u0441\u043E\u0445', cost: 400, bonusDamage: 10, bonusMana: 100),
+final List<ItemDef> shopItems = [
+  const ItemDef(id: 'sword',  name: '\u041C\u0435\u0447',     cost: 300, bonusDamage: 15),
+  const ItemDef(id: 'shield', name: '\u0429\u0438\u0442',     cost: 350, bonusHp: 200),
+  const ItemDef(id: 'boots',  name: '\u0421\u0430\u043F\u043E\u0433\u0438', cost: 250, bonusSpeed: 20),
+  const ItemDef(id: 'staff',  name: '\u041F\u043E\u0441\u043E\u0445', cost: 400, bonusDamage: 10, bonusMana: 100),
 ];
 
 class Shop {
