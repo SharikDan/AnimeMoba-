@@ -311,8 +311,8 @@ int createHero(World world, Team team, Offset pos, bool isBot) {
   world.add(id, HeroTag(isBot: isBot));
   world.add(id, Mana(max: GameConfig.heroMana, regen: GameConfig.heroManaRegen));
   world.add(id, Abilities([
-    Ability(name: '\u041E\u0433\u043E\u043D\u044C', cooldown: 4, manaCost: 50, type: 'projectile', damage: 150),
-    Ability(name: '\u0425\u0438\u043B', cooldown: 12, manaCost: 80, type: 'self_heal', damage: 300),
+    Ability(name: '\u041E\u0433\u043E\u043D\u044C', cooldown: 1, manaCost: 50, type: 'projectile', damage: 150),
+    Ability(name: '\u0425\u0438\u043B', cooldown: 1, manaCost: 80, type: 'self_heal', damage: 300),
   ]));
   world.add(id, MoveTarget());
   world.add(id, Inventory());
