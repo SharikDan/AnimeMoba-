@@ -497,6 +497,44 @@ class AISystem extends System {
   }
 }
 
+class MinionSystem extends System {
+  @override
+  void update(World world, double dt) {
+    for (final id in world.query([MinionTag, Position, TeamComp, Health, MoveTarget, Attack]).toList()) {
+      final health = world.get<Health>(id)!;
+      if (!health.isAlive) continue;
+      if (world.has<DeadTag>(id)) continue;
+
+      final pos = world.get<Position>(id)!.value;
+      final team = world.get<TeamComp>(id)!.team;
+      final atkRange = world.get<Attack>(id)!.range;
+
+      bool hasTargetInRange = false;
+      for (final t in world.query([Position, TeamComp, Health])) {
+        if (world.get<TeamComp>(t)!.team == team) continue;
+        if (!world.get<Health>(t)!.isAlive) continue;
+        if (world.has<DeadTag>(t)) continue;
+        if (world.has<ProjectileTag>(t)) continue;
+        final d = (world.get<Position>(t)!.value - pos).distance;
+        if (d <= atkRange) { hasTargetInRange = true; break; }
+      }
+
+      if (hasTargetInRange) {
+        world.get<MoveTarget>(id)!.value = pos;
+        continue;
+      }
+
+      int? enemyTowerId;
+      for (final e in world.query([TowerTag, TeamComp, Position])) {
+        if (world.get<TeamComp>(e)!.team != team) { enemyTowerId = e; break; }
+      }
+      if (enemyTowerId != null) {
+        world.get<MoveTarget>(id)!.value = world.get<Position>(enemyTowerId)!.value;
+      }
+    }
+  }
+}
+
 class MovementSystem extends System {
   @override
   void update(World world, double dt) {
@@ -705,6 +743,7 @@ import 'systems.dart';
 void setupBattle(World world) {
   world.addSystem(SpawnSystem());
   world.addSystem(AISystem());
+  world.addSystem(MinionSystem());
   world.addSystem(MovementSystem());
   world.addSystem(CombatSystem());
   world.addSystem(HeroSystem());
@@ -743,7 +782,7 @@ class WorldPainter extends CustomPainter {
 
     final lanePaint = Paint()..color = const Color(0xFF3A4A2A);
     canvas.drawRect(
-      Rect.fromLTWH(0, GameConfig.laneY - GameConfig.laneHeight / 2, GameConfig.worldWidth, GameConfig.laneHeight),
+      Rect.fromLTWH(-10000, GameConfig.laneY - GameConfig.laneHeight / 2, GameConfig.worldWidth + 20000, GameConfig.laneHeight),
       lanePaint,
     );
 
@@ -841,8 +880,8 @@ class _GamePageState extends State<GamePage> with SingleTickerProviderStateMixin
         final halfView = _camera.viewport.width / 2 / _camera.zoom;
         final maxX = GameConfig.worldWidth - halfView;
         var cx = pos.dx;
-        if (cx < halfView) cx = halfView;
-        if (cx > maxX) cx = maxX;
+        // clamp removed
+        // clamp removed
         _camera.position = Offset(cx, GameConfig.laneY);
       }
     }
