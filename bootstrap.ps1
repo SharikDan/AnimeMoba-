@@ -1,4 +1,4 @@
-﻿# ============================================================
+# ============================================================
 #  AnimeMoba - custom ECS engine, zero deps
 #  Run: powershell -ExecutionPolicy Bypass -File .\bootstrap.ps1
 # ============================================================
@@ -39,10 +39,12 @@ if ($hasFlutter -or $srcMissing) {
     W 'client_flutter/lib/engine.dart' @'
 import 'dart:ui';
 
+enum Team { blue, red }
+
 class World {
   int _nextId = 0;
   final Set<int> entities = {};
-  final Map<int, Map<Type, Object>> _components = {};
+  final Map<int, Map<Type, Object?>> _components = {};
 
   int create() {
     final id = _nextId++;
@@ -56,7 +58,7 @@ class World {
   }
 
   void add<T>(int id, T c) {
-    final map = _components.putIfAbsent(id, () => <Type, Object>{});
+    final map = _components.putIfAbsent(id, () => <Type, Object?>{});
     map[T] = c;
   }
 
@@ -184,8 +186,7 @@ class GameConfig {
 
     W 'client_flutter/lib/game/components.dart' @'
 import 'dart:ui';
-
-enum Team { blue, red }
+import '../engine.dart';
 
 class Position {
   Offset value;
